@@ -1,0 +1,10 @@
+{
+  "name": "hlmap-scanner",
+  "version": "1.0.0",
+  "description": "Releve les objets de la map autour d'un admin, pour les ouvrir dans Blender",
+  "mafiahub": {
+    "clientScripts": ["client/main.js"],
+    "serverScripts": ["server/main.js"],
+    "files": ["client/main.js"]
+  }
+}

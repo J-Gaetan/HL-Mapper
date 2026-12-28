@@ -1,0 +1,75 @@
+L'Atelier de carte est sous licence MIT : voir LICENSE.
+Il utilise les bibliotheques ci-dessous, chacune sous sa propre licence. Les DLL viennent de la version publique de
+FModel de novembre 2026 (github.com/4sval/FModel). La page de l'editeur contient three.js et three-mesh-bvh (MIT).
+Oodle, le module de decompression du jeu, n'est pas fourni : le programme le telecharge au premier lancement.
+
+AssetRipper.TextureDecoder        MIT
+                                  github.com/AssetRipper/AssetRipper.TextureDecoder, texte dans CUE4Parse-NOTICE.txt
+Berrysoft.XXTea                   MIT
+                                  github.com/Berrysoft/Berrysoft.XXTea, texte dans CUE4Parse-NOTICE.txt
+Blake3                            BSD 2 clauses
+                                  github.com/xoofx/Blake3.NET, texte dans CUE4Parse-NOTICE.txt
+BouncyCastle.Cryptography         MIT
+                                  github.com/bcgit/bc-csharp, texte dans CUE4Parse-NOTICE.txt
+CommunityToolkit.HighPerformance  MIT
+                                  github.com/CommunityToolkit/dotnet, texte dans AUTRES-LICENCES.txt
+CUE4Parse                         Apache 2.0
+                                  github.com/FabianFG/CUE4Parse, texte dans CUE4Parse-LICENSE.txt
+CUE4Parse-Conversion              Apache 2.0
+                                  github.com/FabianFG/CUE4Parse, texte dans CUE4Parse-LICENSE.txt
+CUE4Parse-Natives                 Apache 2.0, avec ACL et RTM (MIT)
+                                  github.com/FabianFG/CUE4Parse, texte dans CUE4Parse-LICENSE.txt et AUTRES-LICENCES.txt
+FixedMathSharp                    MIT
+                                  github.com/mrdav30/FixedMathSharp, texte dans CUE4Parse-NOTICE.txt
+Fmod5Sharp                        MIT
+                                  github.com/SamboyCoding/Fmod5Sharp, texte dans CUE4Parse-NOTICE.txt
+GenericReader                     MIT
+                                  github.com/NotOfficer/GenericReader, texte dans CUE4Parse-NOTICE.txt
+K4os.Compression.LZ4              MIT
+                                  github.com/MiloszKrajewski/K4os.Compression.LZ4, texte dans CUE4Parse-NOTICE.txt
+libSkiaSharp                      MIT et BSD 3 clauses (Skia)
+                                  github.com/mono/SkiaSharp, texte dans AUTRES-LICENCES.txt
+MemoryPack.Core                   MIT
+                                  github.com/Cysharp/MemoryPack, texte dans AUTRES-LICENCES.txt
+NAudio.Core                       MIT
+                                  github.com/naudio/NAudio, texte dans AUTRES-LICENCES.txt
+Newtonsoft.Json                   MIT
+                                  github.com/JamesNK/Newtonsoft.Json, texte dans CUE4Parse-NOTICE.txt
+OffiUtils                         MIT
+                                  github.com/NotOfficer/Utils, texte dans CUE4Parse-NOTICE.txt
+OggVorbisEncoder                  MIT
+                                  github.com/SteveLillis/.NET-Ogg-Vorbis-Encoder, texte dans AUTRES-LICENCES.txt
+Oodle.NET                         MIT
+                                  github.com/NotOfficer/Oodle.NET, texte dans CUE4Parse-NOTICE.txt
+OodleSharp                        MIT
+                                  github.com/NotOfficer/OodleSharp, texte dans AUTRES-LICENCES.txt
+Serilog                           Apache 2.0
+                                  github.com/serilog/serilog, texte dans CUE4Parse-NOTICE.txt
+Serilog.Sinks.File                Apache 2.0
+                                  github.com/serilog/serilog-sinks-file, texte dans CUE4Parse-LICENSE.txt (meme texte)
+SevenZip                          MIT
+                                  github.com/monemihir/LZMA-SDK, texte dans CUE4Parse-NOTICE.txt
+SharpGLTF.Core                    MIT
+                                  github.com/vpenades/SharpGLTF, texte dans AUTRES-LICENCES.txt
+SharpGLTF.Runtime                 MIT
+                                  github.com/vpenades/SharpGLTF, texte dans AUTRES-LICENCES.txt
+SharpGLTF.Toolkit                 MIT
+                                  github.com/vpenades/SharpGLTF, texte dans AUTRES-LICENCES.txt
+SixLabors.ImageSharp              Six Labors Split License 1.0
+                                  github.com/SixLabors/ImageSharp, texte dans AUTRES-LICENCES.txt
+SkiaSharp                         MIT
+                                  github.com/mono/SkiaSharp, texte dans AUTRES-LICENCES.txt
+SubstreamSharp                    MIT
+                                  github.com/connorhaigh/SubstreamSharp, texte dans CUE4Parse-NOTICE.txt
+System.IO.Hashing                 MIT
+                                  github.com/dotnet/runtime, texte dans AUTRES-LICENCES.txt
+System.Numerics.Tensors           MIT
+                                  github.com/dotnet/runtime, texte dans AUTRES-LICENCES.txt
+UE4Config                         MIT
+                                  github.com/Wortex17/UE4Config, texte dans CUE4Parse-NOTICE.txt
+VGAudio                           MIT
+                                  github.com/Thealexbarney/VGAudio, texte dans CUE4Parse-NOTICE.txt
+Zlib-ng.NET                       MIT
+                                  github.com/NotOfficer/Zlib-ng.NET, texte dans CUE4Parse-NOTICE.txt
+ZstdSharp                         MIT
+                                  github.com/oleg-st/ZstdSharp, texte dans CUE4Parse-NOTICE.txt

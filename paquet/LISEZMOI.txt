@@ -1,0 +1,104 @@
+ATELIER DE CARTE {VERSION}
+
+Double-clique sur Atelier-de-carte.bat : l'editeur 3D s'ouvre dans ton navigateur. Laisse la fenetre noire ouverte.
+Il lit ton installation de Hogwarts Legacy sans la modifier et sans lancer le jeu. Tout reste sur ton PC.
+Les modeles et textures du jeu appartiennent a leurs auteurs : garde-les pour ton travail de modding.
+
+Il faut .NET 10 Runtime x64 : https://dotnet.microsoft.com/download/dotnet/10.0
+
+TON TRAVAIL EST GARDE TOUT SEUL
+  Sans nom, ta carte vit dans le brouillon et se rouvre au prochain lancement. Bouton Projet : lui donner un nom,
+  en ouvrir une autre, commencer une nouvelle carte, ou revenir a une version precedente.
+  Une version est gardee toutes les cinq minutes de travail. Tout est dans sortie\projets.
+
+VIVANTS (onglet Vivants)
+  Personnages, creatures, ennemis, lumieres, sons, effets magiques, textes flottants, zones, murs invisibles, points.
+  Clique pour en placer un devant toi, puis regle-le dans le panneau de droite.
+  Les personnages les plus connus ont leur vrai corps ; pour les autres, l'Atelier assemble leur tete avec une tenue
+  et une coiffure approchees. En jeu, Arcane MP met leur vraie apparence. Ici ils gardent les bras ecartes.
+  Trajet : "Tracer a la souris", clique au sol, glisse un point pour le deplacer, Entree pour finir.
+  "Voir marcher" ou "Faire marcher tout le monde" montre le resultat. En jeu, un personnage marche en ligne droite
+  d'un point a l'autre : contourne les murs. Creatures et ennemis trouvent leur chemin tout seuls.
+  Un son qui tourne en boucle dans le jeu tourne en boucle ici. On ne peut pas encore l'ecouter dans l'Atelier.
+
+KITS
+  Choisis plusieurs objets (et lumieres, personnages...), puis "Enregistrer comme kit" a droite.
+  Pour le reposer, dans n'importe quelle carte : onglet Objets, menu "Mes kits". Ils sont dans sortie\kits.
+
+CHOISIR CE QUE TU VOIS (onglet Affichage)
+  Quatre vues toutes faites : solides + textures, solides seuls, collisions seules, solides + collisions.
+  Puis chaque famille se coche : batiments, vegetation, rochers, terrain, chemins, eau, collisions, limites...
+  Niveaux charges (IMAP) : coche ceux que tu veux voir. "Seul" cache tout le reste.
+  Collisions : orange = formes simples, rouge = le modele lui-meme bloque.
+
+PRENDRE UN ENSEMBLE (menu "Clic" au-dessus de la vue)
+  un objet, ce qui se touche, le niveau (IMAP), le batiment ou lieu entier, tous les memes modeles.
+  Double-clic : le lieu entier. Clic gauche glisse : un cadre. Maj : ajouter.
+  Une selection par ensemble prend ce qui est affiche : cache la vegetation si tu ne veux pas l'emporter.
+
+CHARGEMENT
+  Au premier lancement, tous les niveaux sont releves une fois (une a deux minutes) et gardes dans sortie\cache.
+  Un modele deja vu se recharge ensuite tout de suite. Tu peux effacer sortie\cache : il se refait tout seul.
+  Les objets lointains s'affichent en version legere et s'affinent quand tu approches.
+
+REPERES DU JEU (onglet Affichage)
+  Lumieres, sons, effets, places de personnages, creatures, coffres, missions, portes, trajets, zones, points.
+  Coche un genre, puis clique sur une icone pour savoir ce que c'est, copier sa position ou masquer l'objet.
+
+VUE (onglet Affichage, et boutons au-dessus de la vue)
+  Dessus (O) : vu de dessus, plafonds coupes. A pied (P) : marcher dans la carte, avec les murs.
+  Couper au-dessus du sol, heure du jour, lampes du jeu.
+
+FICHIERS DU JEU (bouton en haut)
+  Parcours les archives, cherche un fichier, regarde un modele ou une texture, enregistre en .glb ou en PNG.
+  "Ou ailleurs ?" sur un objet choisi : tous les endroits du monde ou ce modele est pose.
+  Matieres : "Changer" remplace la matiere d'un objet. Onglet Objets, "Animes" : creatures et personnages.
+
+SCENES (bouton Scenes, en haut)
+  Une scene, c'est une piece qui se transforme : cours, duel, bal...
+  Onglet Lieux : cherche "dada", puis "Entrer : DADA 3 Classroom" pour arriver dans la salle de DCFM.
+  1. Nouvelle scene : donne un nom a la scene, puis au premier etat (ex. Duel).
+  2. Dans cet etat, deplace, tourne, masque ou ajoute des objets. "Remplacer par..." change le modele sur place.
+     Rien de tout ca ne touche les autres etats. "Depart" est la piece quand le serveur demarre.
+  3. "Voir le passage" joue la transition. "Mouvement" regle le style, la duree et l'ordre des departs.
+     Un objet choisi peut avoir son propre style et son propre retard (panneau de droite).
+     On peut y ajouter un son au passage. Les lumieres changent en douceur, les personnages marchent jusqu'a leur
+     nouvelle place ; sons, effets et creatures peuvent n'exister que dans un etat.
+  4. "Declencheur" : commande, touche F pres d'un point, entree dans une zone, toute seule en boucle, ou selon
+     l'heure du jeu. "Tout enchainer" montre la boucle ici.
+  5. Exporter > Arcane MP. En jeu : /<nom> scene <scene> <etat>, ou sans etat pour passer au suivant.
+     Depuis un script : Exports.get("<nom>", "map").setScene("Salle de duel", "Duel")
+  Les objets d'une scene sont des copies : on ne peut plus s'asseoir a un pupitre ni ouvrir une porte copiee.
+  Un objet ne peut servir que dans une seule scene.
+
+EXPORTER
+  Quoi : la selection, tout ce qui est affiche, ou tes changements.
+  Vers : une scene Blender, un fichier par modele, ou une ressource Arcane MP.
+  Les fichiers Blender vont dans sortie\blender.
+  Blender : installe addon-blender\hl_map_bridge.zip (Edition > Preferences > Add-ons > Install from Disk),
+  touche N, onglet HL Map, "Ouvrir une scene de l'Atelier". Ensuite "Renvoyer a l'Atelier", puis ici
+  "Reprendre de Blender".
+  Changer la forme d'un modele demande Unreal Engine 4.27.2 : l'addon s'en sert pour le remettre en jeu.
+
+ARCANE MP
+  Reglages : indique le dossier de ton serveur (celui de server.json) et ton accountId.
+  Bouton "Envoyer" : la carte part sur le serveur. La premiere fois, tape dans sa console : refresh, puis ensure <nom>.
+  Ensuite "Envoyer" suffit : le serveur la recharge tout seul en une seconde, sans deconnecter personne, et
+  l'Atelier affiche ce que le serveur a vraiment place, ou refuse.
+  Serveur loue ailleurs : envoie le fichier map.json du dossier de la carte a la place de l'ancien, il se recharge aussi.
+  En jeu : /<nom> check dit ce qui s'affiche vraiment, /<nom> recharger relit la carte.
+
+CLAVIER
+  Clic droit maintenu     regarder autour           Z Q S D    se deplacer (Maj : plus vite)
+  A / E                   descendre / monter        Molette    avancer ; avec clic droit : vitesse
+  1 2 3                   deplacer, tourner, taille Suppr      masquer ou supprimer
+  Ctrl+D                  dupliquer                 Ctrl+C/X/V copier, couper, coller
+  Ctrl+Z / Y              annuler, retablir         F          centrer sur la selection
+  G                       poser au sol              Entree     finir un trajet
+  Maj + glisser une fleche : deplacer une copie
+
+A SAVOIR
+  Un objet compose suit en entier, mais pas ses lumieres, ses sons ni ses animations.
+  Le sol s'affiche en vert uni : ses textures ne sont pas encore lues.
+  Les cinematiques, missions, decors de fete et copies lointaines ne sont pas affiches.
+  Mode texte : ouvre une invite dans ce dossier et tape   Atelier-de-carte.bat console

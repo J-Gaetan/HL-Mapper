@@ -1,0 +1,26 @@
+# Fabrique par construire.mjs
+/livraison/
+/src/web/app.js
+/src/web/index.html
+/src/web/ouvrier.js
+/src/bin/
+/src/obj/
+node_modules/
+__pycache__/
+
+# Reglages, projets et cache de chacun : jamais dans le depot
+reglages.json
+journal.txt
+/sortie/
+*.coffre
+
+# Fichiers du jeu : ils appartiennent a leurs auteurs
+*.pak
+*.ucas
+*.utoc
+*.uasset
+*.uexp
+*.ubulk
+*.umap
+*.usmap
+oo2core*.dll

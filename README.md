@@ -1,0 +1,59 @@
+# Atelier de carte
+
+Éditeur de carte **hors jeu** pour Hogwarts Legacy, pensé pour les serveurs **Arcane MP**. Il ouvre les fichiers du jeu installé sur ton PC, affiche les lieux en 3D dans le navigateur, et exporte tes changements en ressource de serveur ou vers Blender. Le Creator Kit n'est pas nécessaire.
+
+Projet non officiel, sans lien avec les éditeurs du jeu ni avec Arcane MP. Aucun fichier du jeu n'est fourni, et le dossier du jeu n'est jamais modifié.
+
+## Ce qu'il fait
+
+- Se promener dans les lieux du jeu, filtrer ce qu'on voit : solides, décors, terrain, collisions, repères.
+- Déplacer, tourner, masquer, dupliquer, remplacer un objet, un bâtiment ou un niveau entier.
+- Placer personnages, créatures, ennemis, lumières, sons, effets, textes, zones et murs invisibles, avec des trajets tracés à la souris.
+- Créer des scènes : plusieurs états d'une même pièce et la transition de l'un à l'autre.
+- Enregistrer des kits réutilisables ; tout est gardé dans un brouillon avec historique.
+- Envoyer la carte au serveur, qui la recharge sans déconnecter les joueurs.
+- Faire l'aller-retour avec Blender grâce à l'extension fournie.
+
+## Installer
+
+1. Installe le [.NET 10 Runtime, version Windows x64](https://dotnet.microsoft.com/download/dotnet/10.0).
+2. Télécharge le fichier `HL-Extracteur-….zip` de la [dernière version](https://github.com/J-Gaetan/HL-Mapper/releases/latest).
+3. Décompresse-le où tu veux, puis lance `Atelier-de-carte.bat`.
+
+Le mode d'emploi complet est dans `LISEZMOI.txt`.
+
+## Mettre à jour
+
+Ferme l'Atelier, puis décompresse la nouvelle version **par-dessus l'ancienne**. Garde le dossier `sortie` (projets, kits, cache) et `reglages.json` : ils ne sont pas dans l'archive, donc rien ne les écrase.
+
+## Publier une nouvelle version
+
+1. Change `version` dans `package.json`.
+2. Ajoute une section `## <version>` en haut du `CHANGELOG.md` : elle devient le texte de la release.
+3. Envoie sur `main`. GitHub fabrique le paquet et publie la release tout seul.
+
+Sans changement de numéro, GitHub vérifie seulement que tout se construit.
+
+## Construire soi-même
+
+Il faut Node 22 ou plus récent et le SDK .NET 10.
+
+```sh
+npm ci
+npm run construire
+```
+
+Le résultat est dans `livraison/`.
+
+| Dossier | Contenu |
+| --- | --- |
+| `src/` | Le programme (C#) : lecture des fichiers du jeu, serveur local, exports |
+| `src/web/ressource/` | Les scripts de la ressource Arcane MP |
+| `front/` | La page de l'éditeur (JavaScript, three.js) |
+| `addon-blender/` | L'extension Blender (Python) |
+| `libs/` | Bibliothèques .NET utilisées, voir `paquet/licences/` |
+| `paquet/` | Ce qui accompagne le programme : lanceur, mode d'emploi, licences |
+
+## Licence
+
+Le code de l'Atelier est sous licence [MIT](LICENSE). Les bibliothèques de `libs/` gardent chacune la leur : la liste et les textes sont dans `paquet/licences/`.

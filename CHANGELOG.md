@@ -1,0 +1,29 @@
+# Versions
+
+## 0.6.1
+
+- Terrain : chaque dalle était décalée deux fois, jusqu'à 250 m. Il est maintenant à sa place, dans l'éditeur comme dans l'export Blender.
+
+## 0.6.0
+
+- Brouillon automatique et versions précédentes de chaque projet.
+- Onglet Vivants : personnages, créatures, ennemis, lumières, sons, effets, textes, zones, murs invisibles et points.
+- Trajets tracés à la souris, avec aperçu de la marche.
+- Kits réutilisables d'une carte à l'autre.
+- Scènes : son au passage, lumières en douceur, enchaînement automatique, déclenchement selon l'heure du jeu.
+- Bouton Envoyer : le serveur Arcane MP recharge la carte sans déconnecter personne.
+- L'Atelier retrouve les préférences et le dernier lieu d'un lancement à l'autre.
+
+## 0.5.0
+
+- Chargement bien plus rapide : envoi groupé, cache sur disque, détail selon la distance.
+- Repères du jeu : lumières, sons, effets, missions, volumes. Heure du jour, vue de dessus, coupe, visite à pied.
+- Changer un matériau, remplacer un modèle partout, trouver où un modèle est utilisé.
+
+## 0.4.0
+
+- Mode Scènes : plusieurs états d'une pièce et leurs transitions, avec déclencheurs.
+
+## 0.3.0
+
+- Filtres d'affichage, sélection par ensemble, choix de l'export et aller-retour avec Blender.
