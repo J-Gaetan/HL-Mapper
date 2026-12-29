@@ -77,6 +77,16 @@ public sealed class Textures(Matieres matieres)
     public (byte[] Octets, string Type) Couleur(Matiere m, int maximum)
     {
         using var image = Image(m.Couleur, maximum);
+        if (m.Motif is { } c)
+        {
+            static byte Ecran(float v) => (byte) MathF.Round(255 * (v <= .0031308f ? v * 12.92f : 1.055f * MathF.Pow(v, 1 / 2.4f) - .055f));
+            Chaque(image, (ref Rgba32 p) =>
+            {
+                var (r, v, b) = (p.R / 255f, p.G / 255f, p.B / 255f);
+                float Mele(int i) => float.Lerp(float.Lerp(float.Lerp(c[i], c[3 + i], r), c[6 + i], v), c[9 + i], b);
+                p = new Rgba32(Ecran(Mele(0)), Ecran(Mele(1)), Ecran(Mele(2)), 255);
+            });
+        }
         var opaque = m.Fond == "opaque" || m.Opacite == "";
         if (opaque) Chaque(image, (ref Rgba32 p) => p.A = 255);
         else if (m.Opacite != m.Couleur || m.Canal != "a")

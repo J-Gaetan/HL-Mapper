@@ -17,6 +17,7 @@ public sealed class Jeu : IDisposable
 {
     /// <summary>Ce que l'outil a deja lu, garde sur disque : contenu des niveaux, modeles et materiaux convertis.</summary>
     public readonly Coffre CoffreNiveaux, CoffreModeles, CoffreMatieres;
+    private readonly Coffre _coffreEmprises;
     public readonly DefaultFileProvider Fichiers;
     public readonly string Signature, SignatureNiveaux; // la seconde change quand la lecture des niveaux change : les modeles deja convertis restent valables
 
@@ -58,9 +59,9 @@ public sealed class Jeu : IDisposable
         Empreintes = Fichiers.Files.Values.AsParallel().Where(f => f.Extension.Equals("uasset", StringComparison.OrdinalIgnoreCase))
             .Select(f => CheminDuJeu(f.PathWithoutExtension) + "." + f.NameWithoutExtension).GroupBy(Empreinte).ToDictionary(g => g.Key, g => g.First());
         var jeu = $"{r.Version}|{tailles.Aggregate(17L, (h, f) => unchecked(h * 31 + f.Length)):x}";
-        (Signature, SignatureNiveaux) = ($"v4|{jeu}", $"v5|{jeu}");
+        (Signature, SignatureNiveaux) = ($"v4|{jeu}", $"v6|{jeu}");
         Coffre Ranger(string nom) => new(Path.Combine(r.Sortie, "cache", nom + ".coffre"), nom == "niveaux" ? SignatureNiveaux : Signature);
-        (CoffreNiveaux, CoffreModeles, CoffreMatieres) = (Ranger("niveaux"), Ranger("modeles"), Ranger("materiaux"));
+        (CoffreNiveaux, CoffreModeles, CoffreMatieres, _coffreEmprises) = (Ranger("niveaux"), Ranger("modeles"), Ranger("materiaux"), Ranger("emprises"));
     }
 
     // Les archives designent un objet d'un autre fichier par l'empreinte de son chemin : la connaitre evite d'ouvrir ce fichier.
@@ -91,6 +92,28 @@ public sealed class Jeu : IDisposable
         if (_ouverts.Count > 12) _ouverts.Clear();
         return _ouverts.GetOrAdd(niveau, c => new Lazy<IPackage>(() => Ouvrir(c))).Value.ExportsLazy[numero].Value as T ?? throw new InvalidDataException("composant illisible");
     }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Emprise?> _emprises = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Volume d'un modele, en cm, autour de son point d'ancrage ; null pour ce qui n'est pas un modele fixe lisible.</summary>
+    public Emprise? Emprise(string chemin) => chemin == "" ? null : _emprises.GetOrAdd(chemin, c =>
+    {
+        if (_coffreEmprises.Lire(c) is { } garde)
+            return garde.Length < 24 ? null : new Emprise(Lu(garde, 0), Lu(garde, 12));
+        Emprise? e = null;
+        try
+        {
+            if (Objet(c) is CUE4Parse.UE4.Assets.Exports.StaticMesh.UStaticMesh mesh && Niveau.Boite(mesh) is { } b)
+                e = new Emprise((b.Min + b.Max) / 2, (b.Max - b.Min) / 2);
+        }
+        catch (Exception x) { Serilog.Log.Debug(x, "Emprise illisible : {Chemin}", c); }
+        var octets = new byte[e is null ? 0 : 24];
+        if (e is not null) Buffer.BlockCopy(new[] { e.Centre.X, e.Centre.Y, e.Centre.Z, e.Demi.X, e.Demi.Y, e.Demi.Z }, 0, octets, 0, 24);
+        _coffreEmprises.Ecrire(c, octets);
+        return e;
+    });
+
+    private static CUE4Parse.UE4.Objects.Core.Math.FVector Lu(byte[] o, int i) => new(BitConverter.ToSingle(o, i), BitConverter.ToSingle(o, i + 4), BitConverter.ToSingle(o, i + 8));
 
     // Les derniers niveaux lus restent en memoire : se deplacer dans une zone ne relit pas tout.
     private readonly Dictionary<string, (Contenu C, long Vu)> _lus = new(StringComparer.OrdinalIgnoreCase);
@@ -140,7 +163,7 @@ public sealed class Jeu : IDisposable
 
     public void Dispose()
     {
-        CoffreNiveaux.Dispose(); CoffreModeles.Dispose(); CoffreMatieres.Dispose();
+        CoffreNiveaux.Dispose(); CoffreModeles.Dispose(); CoffreMatieres.Dispose(); _coffreEmprises.Dispose();
         Fichiers.Dispose();
     }
 

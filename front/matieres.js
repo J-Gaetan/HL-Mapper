@@ -99,10 +99,14 @@ export function texturee(chemin, q = qualite, prete) {
   if (!d.couleur && !d.opacite) { if (d.teinte) m.color.setRGB(...d.teinte); return m; }
   m.attente = (async () => {
     const separee = d.opacite && (d.opacite !== d.couleur || d.canal !== 'a');
-    const [couleur, masque] = await Promise.all([d.couleur ? texture(d.couleur, true, q) : null, separee ? texture(d.opacite, false, q) : null]);
+    const [couleur, masque] = await Promise.all([d.couleur ? texture(d.couleur, !d.motif, q) : null, separee ? texture(d.opacite, false, q) : null]);
     if (texturees.get(cle) !== m) return;
     m.map = couleur;
     const retouches = [];
+    if (d.motif) { // plan de coloriage : fond, puis une couleur par canal
+      const c = (i) => `vec3( ${d.motif.slice(i * 3, i * 3 + 3).map((v) => v.toFixed(4)).join(', ')} )`;
+      retouches.push(['#include <map_fragment>', `vec3 plan = texture2D( map, vMapUv ).rgb; diffuseColor.rgb *= mix( mix( mix( ${c(0)}, ${c(1)}, plan.r ), ${c(2)}, plan.g ), ${c(3)}, plan.b );`]);
+    }
     if (d.gris) retouches.push(['#include <map_fragment>', 'diffuseColor.rgb *= texture2D( map, vMapUv ).r * 2.0;']); // relief du tissu seulement, sur la couleur de l'etoffe
     if (d.iris) retouches.push(['#include <map_fragment>', `#include <map_fragment>\n float rIris = length( vMapUv - 0.5 ); diffuseColor.rgb = mix( vec3( ${d.iris.map((v) => Math.min(1, v * 2.2).toFixed(3)).join(', ')} ), diffuseColor.rgb, smoothstep( 0.13, 0.15, rIris ) ); diffuseColor.rgb *= smoothstep( 0.045, 0.06, rIris );`]); // le jeu dessine l'iris par calcul
     if (d.teinte) m.color.setRGB(...d.teinte); else if (couleur) m.color.set(0xffffff);

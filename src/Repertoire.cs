@@ -117,9 +117,8 @@ public sealed class Repertoire
                 fiche.Terrains = c.Terrains.Count;
                 var roches = c.Objets.Count(o => Zone.Nature(o) == "roches");
                 fiche.Rocheux = roches >= 200 && roches * 4 >= c.Objets.Count;
-                fiche.Cases = c.Objets.Where(o => o.CheminMesh != "").Concat(c.Morceaux).Select(o => o.Monde)
-                    .Concat(c.Terrains.Select(t => t.Monde))
-                    .Select(t => (X: (int) MathF.Floor(t.Translation.X / Case), Y: (int) MathF.Floor(t.Translation.Y / Case)))
+                fiche.Cases = c.Objets.Where(o => o.CheminMesh != "").Concat(c.Morceaux).SelectMany(o => Couvrir(jeu, o))
+                    .Concat(c.Terrains.Select(t => Case50(t.Monde.Translation.X, t.Monde.Translation.Y)))
                     .Distinct().Select(p => new[] { p.X, p.Y }).ToList();
             }
         }
@@ -129,6 +128,20 @@ public sealed class Repertoire
             Serilog.Log.Warning(e, "Niveau illisible : {Chemin}", chemin);
         }
         return fiche;
+    }
+
+    private static (int X, int Y) Case50(float x, float y) => ((int) MathF.Floor(x / Case), (int) MathF.Floor(y / Case));
+
+    /// <summary>Cases ou se trouve vraiment un objet : celle de son point d'ancrage pour un petit, toutes celles qu'il occupe pour un grand.</summary>
+    private static IEnumerable<(int X, int Y)> Couvrir(Jeu jeu, Piece p)
+    {
+        var t = p.Monde;
+        if (jeu.Emprise(p.CheminMesh) is not { } e) return [Case50(t.Translation.X, t.Translation.Y)];
+        var (m, d) = e.Dans(t);
+        if (MathF.Max(d.X, d.Y) > Emprise.Limite) return [Case50(t.Translation.X, t.Translation.Y)];
+        if (MathF.Max(d.X, d.Y) < Case / 2) return [Case50(m.X, m.Y)];
+        var ((x0, y0), (x1, y1)) = (Case50(m.X - d.X, m.Y - d.Y), Case50(m.X + d.X, m.Y + d.Y));
+        return Enumerable.Range(x0, x1 - x0 + 1).SelectMany(x => Enumerable.Range(y0, y1 - y0 + 1).Select(y => (x, y)));
     }
 
     private static List<Pose> Sous(UWorld monde, Jeu jeu)
@@ -195,9 +208,9 @@ public sealed class Repertoire
             : A("POP|Loot") ? "mobilier" : A("INT|Interior") ? "interieur" : A("EXT") ? "exterieur" : "decor";
     }
 
-    /// <summary>Copies lointaines, ombres, cinematiques, missions et decors de fete : doublons du decor normal.</summary>
+    /// <summary>Copies lointaines, ombres, cinematiques, missions, decors de fete et brouillons archives que le jeu ne charge jamais : doublons du decor normal.</summary>
     public static bool EstSpecial(string chemin) => System.Text.RegularExpressions.Regex.IsMatch(chemin,
-        @"_LOD\d|LODs?/|_LOD_|shadow_?caster|/Cinematics/|/Missions/|/WorldEvents/|/CQT|Christmas|Halloween|Valentine|Holiday|/Developers/|PrecomputedVisibility|_Blockout|/Test",
+        @"_LOD\d|LODs?/|_LOD_|shadow_?caster|/Cinematics/|/Missions/|/WorldEvents/|/CQT|Christmas|Halloween|Valentine|Holiday|/Developers/|PrecomputedVisibility|_Blockout|_Archive$|/Test",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>Points d'entree du monde ouvert : tout ce qu'ils chargent est a sa vraie place.</summary>

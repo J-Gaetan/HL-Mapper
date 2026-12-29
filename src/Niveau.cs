@@ -25,6 +25,32 @@ public sealed record Piece(string Cle, string Acteur, string Classe, string Chem
 public sealed record Terrain(string Niveau, string Nom, int Numero, float Cote, FTransform Monde);
 
 /// <summary>Modele deforme le long d'une courbe : cloture, cable, chemin...</summary>
+/// <summary>Volume d'un modele autour de son point d'ancrage. Les grands murs du chateau ont le leur a plus de 100 m d'eux : ce point ne dit pas ou est le mur.</summary>
+public sealed record Emprise(FVector Centre, FVector Demi)
+{
+    public const float Limite = 30000; // au dela de 600 m, ce n'est plus un batiment : seul le point d'ancrage compte
+
+    /// <summary>Volume droit occupe dans le monde : milieu et demi-tailles.</summary>
+    public (FVector Milieu, FVector Demi) Dans(FTransform t)
+    {
+        var (x, y, z) = (t.Rotation.RotateVector(new FVector(Demi.X * t.Scale3D.X, 0, 0)), t.Rotation.RotateVector(new FVector(0, Demi.Y * t.Scale3D.Y, 0)), t.Rotation.RotateVector(new FVector(0, 0, Demi.Z * t.Scale3D.Z)));
+        return (t.TransformPosition(Centre), new FVector(MathF.Abs(x.X) + MathF.Abs(y.X) + MathF.Abs(z.X), MathF.Abs(x.Y) + MathF.Abs(y.Y) + MathF.Abs(z.Y), MathF.Abs(x.Z) + MathF.Abs(y.Z) + MathF.Abs(z.Z)));
+    }
+
+    /// <summary>Le volume passe-t-il a moins de cette distance du point ? Sans hauteur, on juge a plat.</summary>
+    public bool Pres(FTransform t, float x, float y, float? z, float rayon)
+    {
+        var e = MathF.Max(MathF.Abs(t.Scale3D.X), MathF.Max(MathF.Abs(t.Scale3D.Y), MathF.Abs(t.Scale3D.Z)));
+        var portee = (Centre.Size() + Demi.Size()) * e;
+        var (dx, dy) = (t.Translation.X - x, t.Translation.Y - y);
+        if (dx * dx + dy * dy > (rayon + portee) * (rayon + portee)) return false; // le cas courant, sans calcul de rotation
+        var (m, d) = Dans(t);
+        if (MathF.Max(d.X, d.Y) > Limite) return false;
+        var (px, py, pz) = (MathF.Max(0, MathF.Abs(m.X - x) - d.X), MathF.Max(0, MathF.Abs(m.Y - y) - d.Y), z is { } h ? MathF.Max(0, MathF.Abs(m.Z - h) - d.Z) : 0);
+        return px * px + py * py + pz * pz <= rayon * rayon;
+    }
+}
+
 public sealed record Courbe(string Niveau, string Nom, int Numero, string Acteur, FTransform Monde, string Habits);
 
 /// <summary>Ce qui n'a pas de modele : lumiere, son, zone, place de personnage, trajet... Forme : voir Reperes.</summary>

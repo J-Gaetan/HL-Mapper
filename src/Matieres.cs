@@ -7,8 +7,12 @@ using CUE4Parse.UE4.Objects.UObject;
 
 namespace HLExtracteur;
 
-/// <summary>Ce qu'il faut pour montrer un materiau du jeu. Opacite : texture et canal ou lire la transparence.</summary>
-public sealed record Matiere(string Chemin, string Couleur, string Normale, string Mro, string OrdreMro, string Opacite, string Canal, float[]? Teinte, string Fond, float Seuil, bool DeuxFaces, bool Gris = false, float[]? Iris = null);
+/// <summary>Ce qu'il faut pour montrer un materiau du jeu. Opacite : texture et canal ou lire la transparence. Motif : quatre couleurs (fond, puis rouge, vert et bleu de l'image).</summary>
+public sealed record Matiere(string Chemin, string Couleur, string Normale, string Mro, string OrdreMro, string Opacite, string Canal, float[]? Teinte, string Fond, float Seuil, bool DeuxFaces, bool Gris = false, float[]? Iris = null, float[]? Motif = null)
+{
+    /// <summary>Deux materiaux de meme cle donnent la meme image une fois exportes.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public string CleImage => $"c|{Couleur}|{(Fond == "opaque" ? "" : Opacite + Canal)}{(Motif is null ? "" : "|" + Chemin)}";
+}
 
 /// <summary>Resout les materiaux du jeu : chaque instance redefinit une partie de son parent.</summary>
 public sealed class Matieres(Jeu jeu)
@@ -35,7 +39,7 @@ public sealed class Matieres(Jeu jeu)
 
     public Matiere Lire(string chemin) => _matieres.GetOrAdd(chemin, c =>
     {
-        var cle = "3:" + c; // a changer quand la lecture des materiaux change
+        var cle = "4:" + c; // a changer quand la lecture des materiaux change
         if (jeu.CoffreMatieres.Lire(cle) is { } garde && System.Text.Json.JsonSerializer.Deserialize<Matiere>(garde) is { } connue) return connue;
         var m = Resoudre(c);
         jeu.CoffreMatieres.Ecrire(cle, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(m));
@@ -46,7 +50,8 @@ public sealed class Matieres(Jeu jeu)
     {
         var b = Heriter(chemin, 0) ?? new Brut();
         string Prendre(string[] noms) => noms.Select(n => b.Textures.GetValueOrDefault(n, "")).FirstOrDefault(c => c != "" && !Vide(c)) ?? "";
-        var couleur = Prendre(NomsCouleur);
+        var motif = Motif(b, chemin);
+        var couleur = motif is null ? Prendre(NomsCouleur) : b.Textures.GetValueOrDefault("Color Mask", TapisParDefaut);
         if (couleur == "")
             couleur = b.Textures.Where(t => Couleur.IsMatch(t.Key) && !Vide(t.Value)).OrderBy(t => Secondaire.IsMatch(t.Key)).ThenBy(t => t.Key, StringComparer.Ordinal).Select(t => t.Value).FirstOrDefault()
                 ?? b.Textures.Values.Where(t => Regex.IsMatch(t, "_(D|BC|Albedo|Color)$", RegexOptions.IgnoreCase) && !Vide(t)).Order(StringComparer.Ordinal).FirstOrDefault() ?? "";
@@ -62,6 +67,7 @@ public sealed class Matieres(Jeu jeu)
         };
         // Ombre posee sur l'oeil et cils : des voiles translucides qui, sans les calculs du jeu, cacheraient le regard.
         if (fond == "transparent" && Regex.IsMatch(chemin, "EyeOcclusion|Eyelash|TearLine", RegexOptions.IgnoreCase)) fond = "rien";
+        if (chemin.Contains("ShadowCaster", StringComparison.OrdinalIgnoreCase)) fond = "rien"; // ne sert qu'a faire de l'ombre
         // Touffes de poils posees sur le corps : leur couleur vient d'un second depliage. Le corps est deja peint, il suffit.
         if (b.Textures.ContainsKey("TVOA Mask") && b.Textures.ContainsKey("Diffuse_Multiply")) fond = "rien";
         var (opacite, canal) = ("", "");
@@ -78,8 +84,14 @@ public sealed class Matieres(Jeu jeu)
         // Vetements : l'image ne donne que le relief du tissu, en gris ; le jeu y ajoute des etoffes choisies ailleurs.
         var gris = couleur != "" && b.Textures.ContainsKey("Swatch_Diffuse[0]") && EnGris(couleur);
         return new Matiere(chemin, couleur, Prendre(NomsNormale), mro, (Regex.Match(mro[(mro.LastIndexOf('.') + 1)..] + " " + nomMro, "[MS]RO", RegexOptions.IgnoreCase) is { Success: true } o ? o.Value.ToUpperInvariant() : "MRO"),
-            opacite, canal, Teinte(b) ?? (gris ? Etoffe(chemin) : couleur == "" ? Cheveux(b) : null), fond, b.Seuil, b.DeuxFaces, gris, Iris(b));
+            opacite, canal, Teinte(b) ?? (gris ? Etoffe(chemin) : couleur == "" ? Cheveux(b) : null), fond, b.Seuil, b.DeuxFaces, gris, Iris(b), motif);
     }
+
+    private const string TapisParDefaut = "/Game/Environment/Hogwarts/Meshes/Props/Rugs/Textures/T_Circular_Rug_01_MSK.T_Circular_Rug_01_MSK";
+
+    /// <summary>Tapis : l'image n'est qu'un plan de coloriage, chaque tapis a ses quatre couleurs.</summary>
+    private static float[]? Motif(Brut b, string chemin) => b.Couleurs.ContainsKey("Color 1") && b.Couleurs.ContainsKey("color 2") && (b.Textures.ContainsKey("Color Mask") || chemin.Contains("/Rugs/", StringComparison.OrdinalIgnoreCase))
+        ? [.. Enumerable.Range(1, 4).SelectMany(i => b.Couleurs.TryGetValue($"color {i}", out var c) ? new[] { c.R, c.G, c.B } : [1, 1, 1]).Select(v => Math.Clamp(v, 0, 1))] : null;
 
     private static float[]? Teinte(Brut b)
     {

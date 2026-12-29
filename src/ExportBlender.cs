@@ -113,7 +113,7 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
         var travaux = new Dictionary<string, Func<(byte[], string)>>();
         foreach (var m in chemins.Select(matieres.Lire))
         {
-            if (m.Couleur != "") travaux["c|" + m.Couleur + "|" + (m.Fond == "opaque" ? "" : m.Opacite + m.Canal)] = () => textures.Couleur(m, f.Textures);
+            if (m.Couleur != "") travaux[m.CleImage] = () => textures.Couleur(m, f.Textures);
             if (!f.Relief) continue;
             if (m.Normale != "") travaux["n|" + m.Normale] = () => textures.Normale(m.Normale, f.Textures);
             if (m.Mro != "") travaux["s|" + m.Mro] = () => textures.Surface(m.Mro, m.OrdreMro, f.Textures);
@@ -134,7 +134,7 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
         var m = matieres.Lire(chemin);
         JsonObject? T(string cle) => images.TryGetValue(cle, out var i) ? new JsonObject { ["index"] = g.Texture(cle, i.Octets, i.Type, Court(cle.Split('|')[1])) } : null;
         var teinte = m.Teinte ?? [1, 1, 1];
-        var couleur = T("c|" + m.Couleur + "|" + (m.Fond == "opaque" ? "" : m.Opacite + m.Canal));
+        var couleur = T(m.CleImage);
         if (couleur is null && m.Teinte is null) teinte = [.6f, .58f, .54f];
         var pbr = new JsonObject { ["baseColorFactor"] = new JsonArray(teinte[0], teinte[1], teinte[2], 1), ["metallicFactor"] = 0, ["roughnessFactor"] = 1 };
         if (couleur is not null) pbr["baseColorTexture"] = couleur;

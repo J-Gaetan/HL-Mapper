@@ -1,5 +1,13 @@
 # Versions
 
+## 0.6.3
+
+- Murs, sols et toits manquants : les grandes pièces du château ont leur point d'ancrage à plus de 100 m d'elles, et l'Atelier les croyait hors de la zone. Il se fie maintenant à la place qu'elles occupent vraiment (Longue Galerie, façades de la DCFM, des tours d'Astronomie, de l'Horloge et des Professeurs, cour du Quad…).
+- Les caches à lumière et à ombre posés derrière les murs sont rangés avec les aides, donc invisibles par défaut.
+- Un ancien brouillon des développeurs, superposé à la tour de DCFM, n'est plus affiché.
+- Tapis : ils ont leurs motifs et leurs couleurs, dans l'éditeur comme dans l'export Blender.
+- Au premier lancement, la liste des niveaux se refait une fois, une à deux minutes.
+
 ## 0.6.2
 
 - Rochers : la grotte de la salle des cartes (« Sanctum »), plus haute que le sol, traversait le château. Elle ne se charge plus que si on la demande, comme dans le jeu : onglet Lieux, « Sanctum (grotte) ».
