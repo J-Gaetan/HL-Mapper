@@ -18,7 +18,7 @@ public sealed class Jeu : IDisposable
     /// <summary>Ce que l'outil a deja lu, garde sur disque : contenu des niveaux, modeles et materiaux convertis.</summary>
     public readonly Coffre CoffreNiveaux, CoffreModeles, CoffreMatieres;
     public readonly DefaultFileProvider Fichiers;
-    public readonly string Signature;
+    public readonly string Signature, SignatureNiveaux; // la seconde change quand la lecture des niveaux change : les modeles deja convertis restent valables
 
     public Jeu(Reglages r)
     {
@@ -57,8 +57,9 @@ public sealed class Jeu : IDisposable
         var tailles = Directory.EnumerateFiles(paks).Select(f => new FileInfo(f)).OrderBy(f => f.Name, StringComparer.Ordinal);
         Empreintes = Fichiers.Files.Values.AsParallel().Where(f => f.Extension.Equals("uasset", StringComparison.OrdinalIgnoreCase))
             .Select(f => CheminDuJeu(f.PathWithoutExtension) + "." + f.NameWithoutExtension).GroupBy(Empreinte).ToDictionary(g => g.Key, g => g.First());
-        Signature = $"v4|{r.Version}|{tailles.Aggregate(17L, (h, f) => unchecked(h * 31 + f.Length)):x}";
-        Coffre Ranger(string nom) => new(Path.Combine(r.Sortie, "cache", nom + ".coffre"), Signature);
+        var jeu = $"{r.Version}|{tailles.Aggregate(17L, (h, f) => unchecked(h * 31 + f.Length)):x}";
+        (Signature, SignatureNiveaux) = ($"v4|{jeu}", $"v5|{jeu}");
+        Coffre Ranger(string nom) => new(Path.Combine(r.Sortie, "cache", nom + ".coffre"), nom == "niveaux" ? SignatureNiveaux : Signature);
         (CoffreNiveaux, CoffreModeles, CoffreMatieres) = (Ranger("niveaux"), Ranger("modeles"), Ranger("materiaux"));
     }
 

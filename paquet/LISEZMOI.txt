@@ -57,6 +57,7 @@ FICHIERS DU JEU (bouton en haut)
 SCENES (bouton Scenes, en haut)
   Une scene, c'est une piece qui se transforme : cours, duel, bal...
   Onglet Lieux : cherche "dada", puis "Entrer : DADA 3 Classroom" pour arriver dans la salle de DCFM.
+  La grotte de la salle des cartes n'apparait que si tu la demandes : cherche "sanctum".
   1. Nouvelle scene : donne un nom a la scene, puis au premier etat (ex. Duel).
   2. Dans cet etat, deplace, tourne, masque ou ajoute des objets. "Remplacer par..." change le modele sur place.
      Rien de tout ca ne touche les autres etats. "Depart" est la piece quand le serveur demarre.

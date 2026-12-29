@@ -1,5 +1,11 @@
 # Versions
 
+## 0.6.2
+
+- Rochers : la grotte de la salle des cartes (« Sanctum »), plus haute que le sol, traversait le château. Elle ne se charge plus que si on la demande, comme dans le jeu : onglet Lieux, « Sanctum (grotte) ».
+- Objets composés (tanières et leurs pierres, caisses, étagères, cages, chaudrons) : près de 3 000 morceaux étaient rangés au centre du château ou à l'origine de la carte. Ils sont maintenant à leur place.
+- Au premier lancement, la liste des niveaux se refait une fois, quelques minutes. Les modèles déjà préparés sont conservés.
+
 ## 0.6.1
 
 - Terrain : chaque dalle était décalée deux fois, jusqu'à 250 m. Il est maintenant à sa place, dans l'éditeur comme dans l'export Blender.

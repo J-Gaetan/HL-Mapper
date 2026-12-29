@@ -862,7 +862,8 @@ function listerLieux() {
     L.append(el('div', { className: 'groupe', textContent: `${f} (${ensembles.length})` }));
     for (const [nom, l] of ensembles.slice(0, q.length ? 300 : 80)) {
       const p = l.reduce((a, b) => (b.n > a.n ? b : a));
-      const b = el('button', { className: 'ligne', title: l.map((x) => x.nom).join(', ') }, el('span', { textContent: propre(nom) }), el('small', { textContent: nombre(l.reduce((a, x) => a + x.n, 0)) })); b.onclick = () => aller(p.x, p.y);
+      const grotte = l.some((x) => x.grotte) && (l.find((x) => x.role === 'interieur') ?? p); // cachee du dehors, comme dans le jeu : on y entre
+      const b = el('button', { className: 'ligne', title: grotte ? 'Grotte sous le château : le jeu ne la montre que de l\'intérieur. Clique pour y entrer.' : l.map((x) => x.nom).join(', ') }, el('span', { textContent: propre(nom) + (grotte ? ' (grotte)' : '') }), el('small', { textContent: nombre(l.reduce((a, x) => a + x.n, 0)) })); b.onclick = () => (grotte ? entrer(grotte) : aller(p.x, p.y));
       const s = el('button', { className: 'fin', textContent: 'Seul', title: 'Ouvrir ce lieu en entier, sans ce qui l\'entoure' }); s.onclick = async () => { await aller(p.x, p.y); await isoler(propre(nom), niveauxDuLieu(nom)); };
       L.append(el('div', { className: 'rangee' }, b, s));
       if (q.length) for (const x of l.filter((k) => k.role === 'interieur').sort((k, m) => k.nom.localeCompare(m.nom))) { const i = el('button', { className: 'ligne', title: `Entrer dans ${x.nom}` }, el('span', { textContent: `Entrer : ${propre(x.nom).replace(/ INT$/i, '')}` })); i.onclick = () => entrer(x); L.append(el('div', { className: 'rangee sous' }, i)); }
@@ -873,7 +874,8 @@ function listerLieux() {
 }
 /** Place la camera a l'interieur d'une piece : la ou il y a le plus de mobilier, tournee vers le plus grand espace libre. */
 const entrer = essayer(async (l) => {
-  await aller(l.x, l.y); await completer([l.chemin]);
+  await aller(l.x, l.y);
+  if (l.grotte) await isoler(propre(l.lieu), niveauxDuLieu(l.lieu)); else await completer([l.chemin]); // le jeu coupe l'exterieur dans une grotte
   const p = parNiveaux([l.chemin]).map((id) => versScene(fiche(id).t)[0]);
   if (!p.length) return;
   let mieux = 0; const c = new THREE.Vector3();

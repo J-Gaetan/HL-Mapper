@@ -37,7 +37,7 @@ public sealed class Contenu
     public readonly List<Terrain> Terrains = [];
     public readonly List<Courbe> Courbes = [];
     public readonly List<Repere> Reperes = [];
-    public readonly List<(string Niveau, FTransform Pose)> Appels = []; // niveaux charges par un volume du jeu
+    public readonly List<(string Niveau, FTransform Pose, bool Dedans)> Appels = []; // niveaux charges par un volume du jeu ; Dedans : le jeu ne les montre qu'a qui s'y trouve
     public int Illisibles;
     public int Poids => Objets.Count + Morceaux.Count + Reperes.Count;
 }
@@ -97,10 +97,11 @@ public static class Niveau
         {
             var pose = acteur.TryGetValue(out FPackageIndex place, "LevelPlacementActor") && place.Load() is { } repere
                 && repere.TryGetValue(out FPackageIndex r, "RootComponent") && r.Load() is USceneComponent c0 ? EnMonde(c0) : FTransform.Identity;
-            sortie.Appels.Add((cible, pose));
+            var dedans = acteur.GetOrDefault("bPreventExteriorRendering", false) && !acteur.GetOrDefault("bIsExterior", false);
+            sortie.Appels.Add((cible, pose, dedans));
             // Le meme volume entraine d'autres niveaux, poses au meme endroit : c'est le cas de la plupart des tours.
             if (acteur.TryGetValue(out FSoftObjectPath[] suivants, "DependentLevelsToStream"))
-                sortie.Appels.AddRange(suivants.Select(d => d.AssetPathName.Text).Where(d => d.Length > 0 && d != "None").Select(d => (d, pose)));
+                sortie.Appels.AddRange(suivants.Select(d => d.AssetPathName.Text).Where(d => d.Length > 0 && d != "None").Select(d => (d, pose, dedans)));
         }
         if (!acteur.TryGetValue(out FPackageIndex racinePtr, "RootComponent") || racinePtr.Load() is not USceneComponent racine) return;
         var cle = $"{niveau}:{acteur.Name}";
@@ -183,17 +184,18 @@ public static class Niveau
     public static FTransform EnMonde(USceneComponent composant)
     {
         var total = Relatif(composant);
-        USceneComponent? c = composant;
+        UObject? c = composant;
         for (var garde = 0; garde < 64; garde++)
         {
-            c = c.TryGetValue(out FPackageIndex parent, "AttachParent") && !parent.IsNull ? parent.Load() as USceneComponent : null;
+            // Le parent peut etre d'une classe propre au jeu, que la bibliotheque ne connait pas : il a quand meme une position.
+            c = c.TryGetValue(out FPackageIndex parent, "AttachParent") && !parent.IsNull ? parent.Load() : null;
             if (c is null) break;
             total = Fois(total, Relatif(c));
         }
         return total;
     }
 
-    private static FTransform Relatif(USceneComponent c) => new(
+    private static FTransform Relatif(UObject c) => new(
         c.GetOrDefault("RelativeRotation", FRotator.ZeroRotator),
         c.GetOrDefault("RelativeLocation", FVector.ZeroVector),
         c.GetOrDefault("RelativeScale3D", FVector.OneVector));

@@ -220,7 +220,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
                 var cases = rep.CasesDansLeMonde(f).Distinct().ToList();
                 var (mx, my) = (cases.Select(c => c.X).Order().ElementAt(cases.Count / 2), cases.Select(c => c.Y).Order().ElementAt(cases.Count / 2));
                 var c = cases.MinBy(c => (c.X - mx) * (c.X - mx) + (c.Y - my) * (c.Y - my));
-                return new { nom = Repertoire.NomCourt(f.Chemin), chemin = f.Chemin, lieu = Repertoire.Lieu(f.Chemin), role = Repertoire.Role(f.Chemin), carte = rep.Placer(f.Chemin).Carte, n = f.Objets + f.Morceaux,
+                return new { nom = Repertoire.NomCourt(f.Chemin), chemin = f.Chemin, lieu = Repertoire.Lieu(f.Chemin), role = Repertoire.Role(f.Chemin), grotte = rep.EstGrotte(f.Chemin), carte = rep.Placer(f.Chemin).Carte, n = f.Objets + f.Morceaux,
                     x = (c.X + .5f) * Repertoire.Case, y = (c.Y + .5f) * Repertoire.Case, cases = cases.Select(p => new[] { p.X, p.Y }) };
             }),
         };

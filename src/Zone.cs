@@ -13,7 +13,8 @@ public sealed class Zone(Jeu jeu, Repertoire rep)
     public sealed record Lecture(List<Ici<Piece>> Objets, List<Ici<Piece>> Morceaux, List<Ici<Terrain>> Terrains, List<Ici<Courbe>> Courbes, List<Ici<Repere>> Reperes, string Carte, List<string> Niveaux, int Illisibles);
 
     public Lecture Lire(float x, float y, float? z, float rayon, string? carte = null, bool speciaux = false) =>
-        Lire(rep.Autour(x, y, rayon, carte, speciaux),
+        // Une grotte ne se charge que si on la demande : vue du dehors, elle traverserait le chateau.
+        Lire(rep.Autour(x, y, rayon, carte, speciaux).Where(f => speciaux || !rep.EstGrotte(f.Chemin)).ToList(),
             t => MathF.Sqrt(Carre(t.Translation.X - x) + Carre(t.Translation.Y - y) + (z is { } h ? Carre(t.Translation.Z - h) : 0)) <= rayon,
             (t, monde) =>
             {

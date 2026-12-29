@@ -14,10 +14,12 @@ public sealed class Pose // position d'un sous-niveau dans son parent
     public float[] T { get; set; } = [0, 0, 0];
     public float[] Q { get; set; } = [0, 0, 0, 1];
     public float[] E { get; set; } = [1, 1, 1];
+    public bool Dedans { get; set; } // montre par le jeu seulement a qui s'y trouve
 
-    public static Pose De(string niveau, FTransform t) => new()
+    public static Pose De(string niveau, FTransform t, bool dedans = false) => new()
     {
         Niveau = niveau,
+        Dedans = dedans,
         T = [t.Translation.X, t.Translation.Y, t.Translation.Z],
         Q = [t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W],
         E = [t.Scale3D.X, t.Scale3D.Y, t.Scale3D.Z],
@@ -32,6 +34,7 @@ public sealed class Fiche // un niveau du jeu
     public int Objets { get; set; }
     public int Morceaux { get; set; }
     public int Terrains { get; set; }
+    public bool Rocheux { get; set; } // une grotte : beaucoup de rochers, et presque que cela
     public string? Erreur { get; set; }
     public List<int[]> Cases { get; set; } = []; // cases de 50 m occupees, dans le repere du niveau
     public List<Pose> SousNiveaux { get; set; } = [];
@@ -52,7 +55,7 @@ public sealed class Repertoire
     {
         if (!File.Exists(Fichier(r))) throw new Probleme("Le repertoire des niveaux n'existe pas encore. Lance d'abord : index");
         var lu = Charger(r);
-        if (lu.Signature != jeu.Signature) throw new Probleme("Le jeu a change depuis le dernier index. Relance : index");
+        if (lu.Signature != jeu.SignatureNiveaux) throw new Probleme("Le jeu a change depuis le dernier index. Relance : index");
         return lu;
     }
 
@@ -66,8 +69,8 @@ public sealed class Repertoire
     public static Repertoire Construire(Reglages r, Jeu jeu, Action<int, int>? suivi = null)
     {
         Directory.CreateDirectory(r.Sortie);
-        var rep = new Repertoire { Signature = jeu.Signature };
-        try { if (File.Exists(Fichier(r)) && Charger(r) is { } avant && avant.Signature == jeu.Signature) rep = avant; }
+        var rep = new Repertoire { Signature = jeu.SignatureNiveaux };
+        try { if (File.Exists(Fichier(r)) && Charger(r) is { } avant && avant.Signature == jeu.SignatureNiveaux) rep = avant; }
         catch (JsonException) { /* index interrompu en pleine ecriture : on repart de zero */ }
         var restants = jeu.Niveaux().Where(f => !rep.Niveaux.ContainsKey(f.PathWithoutExtension)).ToList();
         Console.WriteLine($"{rep.Niveaux.Count} niveaux deja lus, {restants.Count} a lire. Ctrl+C arrete sans rien perdre.");
@@ -108,10 +111,12 @@ public sealed class Repertoire
             {
                 var c = Niveau.Lire(paquet, niveau, NomCourt(chemin), chemin);
                 jeu.CoffreNiveaux.Ecrire(chemin, Contenus.Ecrire(c));
-                fiche.SousNiveaux.AddRange(c.Appels.Select(a => Pose.De(Reel(jeu, a.Niveau), a.Pose)));
+                fiche.SousNiveaux.AddRange(c.Appels.Select(a => Pose.De(Reel(jeu, a.Niveau), a.Pose, a.Dedans)));
                 fiche.Objets = c.Objets.Count;
                 fiche.Morceaux = c.Morceaux.Count;
                 fiche.Terrains = c.Terrains.Count;
+                var roches = c.Objets.Count(o => Zone.Nature(o) == "roches");
+                fiche.Rocheux = roches >= 200 && roches * 4 >= c.Objets.Count;
                 fiche.Cases = c.Objets.Where(o => o.CheminMesh != "").Concat(c.Morceaux).Select(o => o.Monde)
                     .Concat(c.Terrains.Select(t => t.Monde))
                     .Select(t => (X: (int) MathF.Floor(t.Translation.X / Case), Y: (int) MathF.Floor(t.Translation.Y / Case)))
@@ -227,6 +232,20 @@ public sealed class Repertoire
             foreach (var p in f.SousNiveaux)
                 if (!_monde.Contains(p.Niveau) && !p.Niveau.Equals(f.Chemin, StringComparison.OrdinalIgnoreCase)) parents.TryAdd(p.Niveau, (f.Chemin, p.Vers()));
         return parents;
+    }
+
+    private HashSet<string>? _grottes;
+
+    /// <summary>
+    /// Grotte sous le chateau, que le jeu ne charge qu'une fois dedans, en coupant l'exterieur : elle est plus haute que le sol, et ses rochers traversent les cours.
+    /// Tout ce que le meme volume charge avec elle est concerne.
+    /// </summary>
+    public bool EstGrotte(string chemin)
+    {
+        lock (_monde)
+            _grottes ??= new HashSet<string>(Niveaux.Values.SelectMany(f => f.SousNiveaux.Where(p => p.Dedans).GroupBy(p => (f.Chemin, Lieu(p.Niveau))))
+                .Where(g => g.Any(p => Niveaux.TryGetValue(p.Niveau, out var n) && n.Rocheux)).SelectMany(g => g.Select(p => p.Niveau)), StringComparer.OrdinalIgnoreCase);
+        return _grottes.Contains(chemin);
     }
 
     /// <summary>Position du niveau dans le monde, et nom de la carte principale qui le contient.</summary>
