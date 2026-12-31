@@ -14,6 +14,8 @@ public class Reglages
     public string Mappings { get; set; } = "";
     public string Ressources { get; set; } = "";
     public string Compte { get; set; } = "";
+    /// <summary>Laisser en place les murs invisibles du jeu, meme sous un objet deplace ou masque.</summary>
+    public bool GarderMurs { get; set; }
     /// <summary>Serveur sur une autre machine : prend le pas sur Ressources.</summary>
     public Distant Distant { get; set; } = new();
     public string Version { get; set; } = "GAME_HogwartsLegacy";

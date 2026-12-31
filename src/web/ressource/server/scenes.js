@@ -1,6 +1,7 @@
 
 // ---------------------------------------------------------------- scenes : une piece, plusieurs etats
 
+const plat = (t) => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); // « depart » vaut « Départ »
 const PETIT = 0.001; // plus petite taille admise par Arcane MP : l'objet reste charge, mais ne se voit plus
 const NUAGE = "/Game/VFX/UI/Patronus/VFX_NS_Patronus_Spawn.VFX_NS_Patronus_Spawn";
 const SCENES = new Map();
@@ -127,9 +128,9 @@ function jouerEffet(s, e) {
   } catch (error) { console.warn(`Ligne de temps, ${e.son || e.modele} refuse :`, String(error)); }
 }
 function allerScene(nom, etat, net) {
-  const s = SCENES.get(String(nom).toLowerCase());
+  const s = SCENES.get(plat(nom));
   if (!s) return false;
-  const cible = typeof etat === "number" ? etat : s.etats.findIndex((e) => e.nom.toLowerCase() === String(etat).toLowerCase());
+  const cible = typeof etat === "number" ? etat : s.etats.findIndex((e) => plat(e.nom) === plat(etat));
   if (!s.etats[cible] || stopped || !scenesPretes) return false;
   if (cible === s.courant && !s.minuterie) return true;
   clearInterval(s.minuterie); clearTimeout(s.retour); s.minuterie = s.retour = null;
@@ -198,7 +199,7 @@ function allerScene(nom, etat, net) {
 function sceneApi() {
   return {
     scenes: () => [...SCENES.values()].map((s) => ({ nom: s.nom, etats: s.etats.map((e) => e.nom), etat: s.etats[s.courant].nom })),
-    scene: (nom) => { const s = SCENES.get(String(nom).toLowerCase()); return s ? s.etats[s.courant].nom : null; },
+    scene: (nom) => { const s = SCENES.get(plat(nom)); return s ? s.etats[s.courant].nom : null; },
     setScene: (nom, etat, net) => allerScene(nom, etat, !!net),
   };
 }
@@ -206,9 +207,9 @@ function sceneApi() {
 COMMANDS.scene = (player, args) => {
   const liste = () => player.sendChat([...SCENES.values()].map((s) => `${s.nom} : ${s.etats.map((e, i) => (i === s.courant ? `[${e.nom}]` : e.nom)).join(", ")}`).join(" / ") || "Aucune scene.");
   if (!args.length) return liste();
-  const texte = args.join(" ").toLowerCase(), s = [...SCENES.values()].filter((x) => texte.startsWith(x.nom.toLowerCase())).sort((a, b) => b.nom.length - a.nom.length)[0];
+  const texte = plat(args.join(" ")), s = [...SCENES.values()].filter((x) => texte.startsWith(plat(x.nom))).sort((a, b) => b.nom.length - a.nom.length)[0];
   if (!s) return liste();
-  const etat = texte.slice(s.nom.length).trim();
+  const etat = texte.slice(plat(s.nom).length).trim();
   if (!allerScene(s.nom, etat || (s.courant + 1) % s.etats.length)) return player.sendChat(`/${NAME} scene ${s.nom} ${s.etats.map((e) => e.nom).join(" | ")}`);
   player.sendChat(`${s.nom} : ${s.etats[s.courant].nom}.`);
 };
@@ -228,7 +229,7 @@ let attente = null;
 /** Lit les scenes de map.json et les met en route, au demarrage comme apres un rechargement. */
 function ouvrirScenes() {
   SCENES.clear(); scenesPretes = false;
-  for (const scene of MAP.scenes || []) SCENES.set(scene.nom.toLowerCase(), {
+  for (const scene of MAP.scenes || []) SCENES.set(plat(scene.nom), {
     ...scene, courant: 0, minuterie: null, retour: null, dedans: new Set(),
     groupes: scene.groupes.map((g) => ({ ...g, actuel: g.poses[0].slice(0, 10), taille: g.poses[0][10] })),
     vivants: (scene.vivants || []).map((v) => ({ ...v, handle: null, item: null, fondu: null })),
@@ -282,7 +283,7 @@ function annoncerTouches() { const t = touches(); for (const player of abonnes.v
 Events.onClient(`${NAME}:scenes`, (player) => { abonnes.set(player.id, player); player.emit(`${NAME}:touches`, touches()); });
 Events.on("playerDisconnected", (player) => abonnes.delete(player.id));
 Events.onClient(`${NAME}:agir`, (player, nom) => {
-  const s = SCENES.get(String(nom).toLowerCase()), d = s?.declencheur, p = player.position;
+  const s = SCENES.get(plat(nom)), d = s?.declencheur, p = player.position;
   if (d?.type !== "touche" || s.minuterie || !p || Math.hypot(p.x - d.x, p.y - d.y, p.z - d.z) > d.rayon + 150) return;
   allerScene(s.nom, (s.courant + 1) % s.etats.length);
 });

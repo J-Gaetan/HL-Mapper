@@ -1036,7 +1036,7 @@ const ouvrir = essayer(async (nom) => {
 });
 let etat = {};
 $('reglages').onclick = () => {
-  const d = etat.distant, ch = (v, o = {}) => el('input', { value: v ?? '', spellcheck: false, autocomplete: 'off', ...o }), lab = (t, c, titre) => el('label', { title: titre || '' }, el('span', { textContent: t }), c);
+  const murs = el('input', { type: 'checkbox', checked: !etat.garderMurs }), d = etat.distant, ch = (v, o = {}) => el('input', { value: v ?? '', spellcheck: false, autocomplete: 'off', ...o }), lab = (t, c, titre) => el('label', { title: titre || '' }, el('span', { textContent: t }), c);
   const a = ch(etat.ressources, { placeholder: 'C:\\ArcaneMP\\resources' }), b = ch(etat.compte), hote = ch(d?.adresse, { placeholder: '51.75.10.20' }), port = ch(d?.port ?? 22, { type: 'number', min: 1, max: 65535 }), qui = ch(d?.utilisateur, { placeholder: 'root' }), ou = ch(d?.dossier, { placeholder: '/home/arcane/server/resources' });
   const choix = (v, t) => el('label', { className: 'c' }, el('input', { type: 'radio', name: 'lieu', value: v, checked: v === (d ? 'loin' : 'ici') }), el('span', { textContent: t }));
   const dit = el('p', { className: 'petit', role: 'status', textContent: "La connexion passe par le client SSH de Windows, avec une clé. L'Atelier ne te demande jamais ton mot de passe." });
@@ -1045,9 +1045,9 @@ $('reglages').onclick = () => {
   tester.onclick = async () => { tester.disabled = true; dit.textContent = 'Connexion…'; try { const r = await api('distant', distant()); dit.textContent = r.message; cle.hidden = !r.cle; if (r.dossier) ou.value = r.dossier; if (r.cle) dit.textContent = "Ton serveur ne connaît pas encore l'Atelier. Clique sur « Installer la clé » : une fenêtre s'ouvre, tu y tapes ton mot de passe une seule fois."; } catch (e) { dit.textContent = e.message; } finally { tester.disabled = false; } };
   cle.onclick = async () => { try { const r = await api('distant', { ...distant(), installer: true }); dit.textContent = r.fenetre ? 'Tape ton mot de passe dans la fenêtre qui vient de s’ouvrir, puis clique de nouveau sur « Tester la connexion ».' : 'Ajoute cette ligne à ~/.ssh/authorized_keys sur ton serveur : ' + r.publique; } catch (e) { dit.textContent = e.message; } };
   const loin = el('div', { className: 'bloc' }, el('div', { className: 'g2' }, lab('Adresse ou IP', hote), lab('Port SSH', port)), lab('Utilisateur', qui), lab('Dossier resources sur le serveur', ou), rangee(tester, cle), dit), ici = el('div', { className: 'bloc' }, lab('Dossier de ton serveur (celui de server.json), ou son dossier resources', a));
-  const f = fenetre(el('h2', { textContent: 'Réglages' }), el('div', { className: 'bloc' }, el('span', { textContent: 'Mon serveur Arcane MP est' }), choix('ici', 'sur ce PC'), choix('loin', 'sur une autre machine, en SFTP / SSH')), ici, loin, lab('Ton accountId (pour les commandes en jeu)', b), el('p', { className: 'petit', textContent: `Jeu : ${etat.jeu}` }), rangee(el('button', { className: 'fort', textContent: 'Enregistrer' }), fermer()));
+  const f = fenetre(el('h2', { textContent: 'Réglages' }), el('div', { className: 'bloc' }, el('span', { textContent: 'Mon serveur Arcane MP est' }), choix('ici', 'sur ce PC'), choix('loin', 'sur une autre machine, en SFTP / SSH')), ici, loin, lab('Ton accountId (pour les commandes en jeu)', b), el('label', { className: 'c', title: 'Le jeu pose des murs invisibles autour de certains meubles. Sans ça, ils bloqueraient encore les joueurs.' }, murs, el('span', { textContent: 'Retirer aussi les murs invisibles sous ce que je déplace ou masque' })), el('p', { className: 'petit', textContent: `Jeu : ${etat.jeu}` }), rangee(el('button', { className: 'fort', textContent: 'Enregistrer' }), fermer()));
   const regler = () => { const l = f.elements.lieu.value === 'loin'; loin.hidden = !l; ici.hidden = l; }; f.onchange = regler; regler();
-  f.onsubmit = async (e) => { e.preventDefault(); try { etat = await api('reglages', { ressources: a.value, compte: b.value, distant: f.elements.lieu.value === 'loin' ? distant() : null }); $('d').close(); avis('Réglages enregistrés'); } catch (x) { console.error(x); avis(x.message, true); dit.textContent = x.message; } };
+  f.onsubmit = async (e) => { e.preventDefault(); try { etat = await api('reglages', { ressources: a.value, compte: b.value, garderMurs: !murs.checked, distant: f.elements.lieu.value === 'loin' ? distant() : null }); $('d').close(); avis('Réglages enregistrés'); } catch (x) { console.error(x); avis(x.message, true); dit.textContent = x.message; } };
 };
 
 // ---------------------------------------------------------------- export
@@ -1100,7 +1100,7 @@ async function versBlender(nom, ids, o, separes) {
     rangee(el('button', { type: 'button', className: 'fort', textContent: 'Ouvrir le dossier', onclick: essayer(() => api('montrer', { dossier: r.dossier })) }), fermer()));
 }
 /** Attend que le serveur de jeu dise ce qu'il a fait de la carte. */
-async function suivre(nom, envoi, ligne) {
+async function suivre(nom, envoi, ligne, murs) {
   const dire = (t, mal) => { if (ligne) ligne.textContent = t; else avis(t, mal); };
   dire(ligne ? 'En attente du serveur…' : 'Carte envoyée, en attente du serveur…');
   for (let i = 0; i < (ligne ? 400 : 12); i++) {
@@ -1108,7 +1108,7 @@ async function suivre(nom, envoi, ligne) {
     if (ligne && !ligne.isConnected) return;
     let r; try { r = await api('envoi?nom=' + nom); } catch { return; }
     if (r.envoi !== envoi) continue;
-    const mal = r.erreurs.length, texte = `Le serveur a chargé la carte : ${pluriel(r.places, 'élément')} en place${r.masques ? `, ${pluriel(r.masques, 'objet')} du jeu masqué${r.masques > 1 ? 's' : ''}` : ''}${r.scenes ? `, ${pluriel(r.scenes, 'scène')}` : ''}.`;
+    const mal = r.erreurs.length, texte = `Le serveur a chargé la carte : ${pluriel(r.places, 'élément')} en place${r.masques ? `, ${pluriel(r.masques, 'objet')} du jeu masqué${r.masques > 1 ? 's' : ''}${murs ? `, dont ${pluriel(murs, 'mur')} invisible${murs > 1 ? 's' : ''}` : ''}` : ''}${r.scenes ? `, ${pluriel(r.scenes, 'scène')}` : ''}.`;
     dire(mal ? `${texte} ${pluriel(mal, 'élément')} refusé${mal > 1 ? 's' : ''} : ${r.erreurs.slice(0, 5).join(', ')}` : texte, !!mal);
     return;
   }
@@ -1132,12 +1132,12 @@ async function versArcane(nom, discret) {
   const r = await api('exporter', { nom, carte, cacher: [...l.filter((e) => e.cle).map((e) => e.cle), ...s.cacher], objets, vivants, scenes: s.scenes });
   retenir('atelier-envoi', nom);
   if (etat.relais) { avis('Carte déposée dans ton dossier. Ce dossier n’est pas celui d’un serveur : à toi de la faire suivre.'); if (discret) return; }
-  else if (discret && r.surServeur && !r.programmes) { suivre(nom, r.envoi, null); return; }
+  else if (discret && r.surServeur && !r.programmes) { suivre(nom, r.envoi, null, r.murs); return; }
   const suivi = el('p', { className: 'petit', role: 'status' });
-  fenetre(el('h2', { textContent: r.surServeur ? 'Carte envoyée' : 'Carte exportée' }), el('p', { style: 'margin:0', textContent: [r.places && `${pluriel(r.places, 'objet')} placé${r.places > 1 ? 's' : ''}`, r.vivants && `${pluriel(r.vivants, 'élément')} vivant${r.vivants > 1 ? 's' : ''}`, r.masques && `${pluriel(r.masques, 'objet')} du jeu masqué${r.masques > 1 ? 's' : ''}`, s.scenes.length && pluriel(s.scenes.length, 'scène')].filter(Boolean).join(', ') + '.' }), s.scenes.length ? el('p', { className: 'petit', textContent: `En jeu : ${s.scenes.map((k) => `/${nom} scene ${k.nom}`).join(', ')}` }) : '', el('p', { className: 'petit', textContent: r.dossier }),
+  fenetre(el('h2', { textContent: r.surServeur ? 'Carte envoyée' : 'Carte exportée' }), el('p', { style: 'margin:0', textContent: [r.places && `${pluriel(r.places, 'objet')} placé${r.places > 1 ? 's' : ''}`, r.vivants && `${pluriel(r.vivants, 'élément')} vivant${r.vivants > 1 ? 's' : ''}`, r.masques && `${pluriel(r.masques, 'objet')} du jeu masqué${r.masques > 1 ? 's' : ''}${r.murs ? `, dont ${pluriel(r.murs, 'mur')} invisible${r.murs > 1 ? 's' : ''}` : ''}`, s.scenes.length && pluriel(s.scenes.length, 'scène')].filter(Boolean).join(', ') + '.' }), s.scenes.length ? el('p', { className: 'petit', textContent: `En jeu : ${s.scenes.map((k) => `/${nom} scene ${k.nom}`).join(', ')}` }) : '', el('p', { className: 'petit', textContent: r.dossier }),
     el('p', { style: 'margin:0', textContent: !r.surServeur ? "Copie ce dossier dans resources sur ton serveur, ou indique son emplacement dans Réglages pour que ce soit automatique." : r.nouveau ? `Première fois : tape refresh puis ensure ${nom} dans la console du serveur, ou relance-le. Ensuite, « Envoyer » suffira.` : r.programmes ? `L'Atelier a évolué : tape une fois ensure ${nom} dans la console du serveur. Ensuite, « Envoyer » suffira.` : 'Le serveur la recharge tout seul, sans déconnecter personne.' }), suivi,
     rangee(r.distant ? '' : el('button', { type: 'button', textContent: 'Ouvrir le dossier', onclick: essayer(() => api('montrer', { dossier: r.dossier })) }), fermer()));
-  if (r.surServeur && !etat.relais) suivre(nom, r.envoi, suivi);
+  if (r.surServeur && !etat.relais) suivre(nom, r.envoi, suivi, r.murs);
 }
 
 /** Applique ce que l'addon Blender a renvoye. */

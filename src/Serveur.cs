@@ -207,7 +207,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
     private object Etat() => new
     {
         etape = _etape, erreur = _erreur, pret = _rep is not null && !_indexation, faits = _faits, total = _total,
-        niveaux = _rep?.Niveaux.Count ?? 0, jeu = r.Jeu, ressources = r.Ressources, compte = r.Compte,
+        niveaux = _rep?.Niveaux.Count ?? 0, jeu = r.Jeu, ressources = r.Ressources, compte = r.Compte, garderMurs = r.GarderMurs,
         distant = r.Distant.Actif ? new { adresse = r.Distant.Adresse, port = r.Distant.Port, utilisateur = r.Distant.Utilisateur, dossier = r.Distant.Dossier } : null,
         relais = !r.Distant.Actif && r.Ressources != "" && !File.Exists(Path.Combine(r.Ressources, "..", "server.json")),
     };
@@ -634,6 +634,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         }
         r.Ressources = dossier;
         r.Compte = d["compte"]?.GetValue<string>().Trim() ?? "";
+        r.GarderMurs = d["garderMurs"]?.GetValue<bool>() ?? false;
         r.Distant = d["distant"] is JsonObject o ? LireDistant(o) : new Distant();
         r.Ecrire();
         return Etat();
@@ -681,6 +682,8 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         }
 
         var cacher = d["cacher"]!.AsArray().Select(x => x!.GetValue<string>()).Distinct().ToList();
+        var murs = r.GarderMurs || cacher.Count == 0 || _jeu is not { } jeu || _rep is not { } rep ? [] : new Murs(jeu, rep).Sous(cacher);
+        cacher.AddRange(murs);
         var objets = new JsonArray();
         var ids = new HashSet<string>();
         string Identifiant(string libelle)
@@ -807,7 +810,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         foreach (var (genre, l) in genres) if (l.Count > 0) carte[genre] = l;
         Ecrire(Path.Combine(cible, "map.json"), carte); // en dernier : c'est lui que le serveur surveille
         if (loin) r.Distant.Deposer(nom, cible, programmes);
-        return new { dossier = loin ? $"{r.Distant.Adresse} : {r.Distant.Dossier}/{nom}" : cible, distant = loin, places = objets.Count, vivants = actifs, masques = cacher.Count, surServeur = loin || r.Ressources != "", nouveau, programmes, envoi };
+        return new { dossier = loin ? $"{r.Distant.Adresse} : {r.Distant.Dossier}/{nom}" : cible, distant = loin, places = objets.Count, vivants = actifs, masques = cacher.Count, murs = murs.Count, surServeur = loin || r.Ressources != "", nouveau, programmes, envoi };
     }
 
     private static readonly string[] Vivants = ["lights", "labels", "zones", "barriers", "npcs", "beasts", "characters", "sounds", "effects", "points"];

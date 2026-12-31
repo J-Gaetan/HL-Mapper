@@ -78,6 +78,7 @@ SCENES (bouton Scenes, en haut)
   Exporter > Arcane MP. En jeu : /<nom> scene <scene>, ou /<nom> scene <scene> Depart pour revenir.
   Depuis un script : Exports.get("<nom>", "map").setScene("Salle de duel", "Fin")
   Les lumieres changent en douceur et les personnages marchent, mais sans points au milieu.
+  Le jeu pose des murs invisibles sous certains meubles : ils partent avec ce que tu deplaces ou masques (Reglages).
   Les objets d'une scene sont des copies : on ne peut plus s'asseoir a un pupitre ni ouvrir une porte copiee.
   Un objet ne peut servir que dans une seule scene.
 

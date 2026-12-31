@@ -1,5 +1,11 @@
 # Versions
 
+## 0.7.1
+
+- Murs invisibles : le jeu en pose sous certains meubles, à part d'eux (tables de la Grande Salle…). Ils restaient en place et bloquaient les joueurs quand on déplaçait ou masquait le meuble. Ils partent maintenant avec lui à l'envoi. Une case des Réglages permet de les garder.
+- Commande `scene` : les accents ne comptent plus, `depart` vaut `Départ`.
+- Un objet ajouté se voit même quand un lieu est « Affiché seul ».
+
 ## 0.7.0
 
 - Scènes : une ligne de temps, comme dans un logiciel de montage. Une piste par objet, une pour les effets, une pour les sons. Avance le curseur, bouge un objet, et un point se pose : le mouvement est fluide entre les points.
