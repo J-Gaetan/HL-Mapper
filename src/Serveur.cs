@@ -162,6 +162,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
                 case "kit-retirer" when ecriture: Fin(s, 200, "application/json", Json(RetirerKit(Corps(q)))); break;
                 case "envoi": Fin(s, 200, "application/json", Json(Envoi(q.QueryString["nom"]))); break;
                 case "reglages" when ecriture: Fin(s, 200, "application/json", Json(Regler(Corps(q)))); break;
+                case "distant" when ecriture: Fin(s, 200, "application/json", Json(EssayerDistant(Corps(q)))); break;
                 case "exporter" when ecriture: Fin(s, 200, "application/json", Json(Exporter(Corps(q)))); break;
                 default: Fin(s, 404, "application/json", Json(new { erreur = "Adresse inconnue." })); break;
             }
@@ -207,6 +208,8 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
     {
         etape = _etape, erreur = _erreur, pret = _rep is not null && !_indexation, faits = _faits, total = _total,
         niveaux = _rep?.Niveaux.Count ?? 0, jeu = r.Jeu, ressources = r.Ressources, compte = r.Compte,
+        distant = r.Distant.Actif ? new { adresse = r.Distant.Adresse, port = r.Distant.Port, utilisateur = r.Distant.Utilisateur, dossier = r.Distant.Dossier } : null,
+        relais = !r.Distant.Actif && r.Ressources != "" && !File.Exists(Path.Combine(r.Ressources, "..", "server.json")),
     };
 
     private object Lieux()
@@ -631,26 +634,50 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         }
         r.Ressources = dossier;
         r.Compte = d["compte"]?.GetValue<string>().Trim() ?? "";
+        r.Distant = d["distant"] is JsonObject o ? LireDistant(o) : new Distant();
         r.Ecrire();
         return Etat();
     }
 
+    private static Distant LireDistant(JsonObject o)
+    {
+        string T(string c) => o[c]?.ToString().Trim() ?? "";
+        var x = new Distant { Adresse = T("adresse"), Port = int.TryParse(T("port"), out var p) ? p : 22, Utilisateur = T("utilisateur"), Dossier = T("dossier") };
+        x.Verifier();
+        return x;
+    }
+
+    /// <summary>Teste la connexion au serveur distant, ou ouvre la fenetre qui y installe la cle.</summary>
+    private static object EssayerDistant(JsonObject d)
+    {
+        var x = LireDistant(d);
+        if (d["installer"]?.GetValue<bool>() == true) return x.InstallerCle();
+        try { return new { ok = true, message = x.Tester(), dossier = x.Dossier }; }
+        catch (Distant.SansCle e) { return new { ok = false, cle = true, message = e.Message }; }
+    }
+
     // ---------------------------------------------------------------- export Arcane MP
+
+    /// <summary>Dossier ou s'ecrivent les ressources : celui du serveur, ou une copie locale quand il est loin.</summary>
+    private string Racine => !r.Distant.Actif && r.Ressources != "" ? r.Ressources : Path.Combine(r.Sortie, "ressources");
 
     private object Exporter(JsonObject d)
     {
         var nom = Nom(d["nom"]?.GetValue<string>());
         if (nom == "hlmap-scanner") throw new Probleme("Ce nom est réservé.");
-        var racine = r.Ressources != "" ? r.Ressources : Path.Combine(r.Sortie, "ressources");
-        if (r.Ressources != "" && !Directory.Exists(racine)) throw new Probleme($"Dossier introuvable : {racine}");
+        var loin = r.Distant.Actif;
+        var racine = Racine;
+        if (!loin && r.Ressources != "" && !Directory.Exists(racine)) throw new Probleme($"Dossier introuvable : {racine}");
         var cible = Path.Combine(racine, nom);
+        if (loin) r.Distant.Reprendre(nom, cible);
         var manifeste = Path.Combine(cible, "package.json");
         if (Directory.Exists(cible) && Directory.EnumerateFileSystemEntries(cible).Any())
         {
             var notre = false;
             try { notre = JsonNode.Parse(File.ReadAllText(manifeste))?["hlMapBridge"]?.GetValue<bool>() == true; }
             catch (Exception e) when (e is IOException or JsonException or InvalidOperationException) { /* pas une ressource de l'outil */ }
-            if (!notre) throw new Probleme($"{cible} existe déjà et ne vient pas de cet outil : choisis un autre nom.");
+            if (!notre && !loin) throw new Probleme($"{cible} existe déjà et ne vient pas de cet outil : choisis un autre nom.");
+            if (!notre && (File.Exists(manifeste) || File.Exists(Path.Combine(cible, "server", "main.js")))) throw new Probleme($"Ton serveur a déjà une ressource {nom} qui ne vient pas de l'Atelier : choisis un autre nom.");
         }
 
         var cacher = d["cacher"]!.AsArray().Select(x => x!.GetValue<string>()).Distinct().ToList();
@@ -697,6 +724,19 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
             m!["id"] = renvois[m["ref"]!.GetValue<string>()];
             m.AsObject().Remove("ref");
         }
+        // Ligne de temps : ce qui ferait echouer le serveur de jeu.
+        foreach (var (scene, etape) in scenes.SelectMany(x => x!["etats"]!.AsArray().Select(e => (x["nom"]!.GetValue<string>(), e!))))
+        {
+            if (etape["ligne"] is not JsonObject ligne) continue;
+            if (ligne["duree"] is not { } duree || duree.GetValue<double>() is not (> 0 and <= 600)) throw new Probleme($"« {scene} » : la durée doit rester entre 0,5 et 600 secondes.");
+            foreach (var e in ligne["effets"]!.AsArray())
+            {
+                if (new[] { "t", "x", "y", "z" }.Any(k => e![k] is not { } v || !double.IsFinite(v.GetValue<double>()))) throw new Probleme($"« {scene} » : un effet n'a pas de place.");
+                if (e!["son"] is { } son ? !Regex.IsMatch(son.GetValue<string>(), "^[A-Za-z0-9_]{1,128}$") : !Regex.IsMatch(e["modele"]?.GetValue<string>() ?? "", @"^/[A-Za-z0-9_]+(/[^/.\s]+)+\.[^/.\s]+$")) throw new Probleme($"« {scene} » : choisis un effet ou un son du jeu.");
+            }
+        }
+        foreach (var p in scenes.SelectMany(x => x!["groupes"]!.AsArray()).SelectMany(g => g!["pistes"]?.AsArray() ?? []).Where(p => p is not null).SelectMany(p => p!["points"]!.AsArray()))
+            if (p!["p"]!.AsArray() is not { Count: 10 } pose || pose.Any(v => !double.IsFinite(v!.GetValue<double>()))) throw new Probleme("Un point de la ligne de temps est abîmé.");
         // Elements vivants : la page les prepare au format de la ressource, on verifie ce qui ferait echouer le serveur de jeu.
         var genres = Vivants.ToDictionary(g => g, _ => new JsonArray());
         JsonObject Vivant(string genre, JsonObject item, string id)
@@ -766,7 +806,8 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         };
         foreach (var (genre, l) in genres) if (l.Count > 0) carte[genre] = l;
         Ecrire(Path.Combine(cible, "map.json"), carte); // en dernier : c'est lui que le serveur surveille
-        return new { dossier = cible, places = objets.Count, vivants = actifs, masques = cacher.Count, surServeur = r.Ressources != "", nouveau, programmes, envoi };
+        if (loin) r.Distant.Deposer(nom, cible, programmes);
+        return new { dossier = loin ? $"{r.Distant.Adresse} : {r.Distant.Dossier}/{nom}" : cible, distant = loin, places = objets.Count, vivants = actifs, masques = cacher.Count, surServeur = loin || r.Ressources != "", nouveau, programmes, envoi };
     }
 
     private static readonly string[] Vivants = ["lights", "labels", "zones", "barriers", "npcs", "beasts", "characters", "sounds", "effects", "points"];
@@ -774,7 +815,8 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
     /// <summary>Ce que le serveur de jeu dit de la derniere carte qu'il a appliquee.</summary>
     private object Envoi(string? nom)
     {
-        var f = Path.Combine(r.Ressources != "" ? r.Ressources : Path.Combine(r.Sortie, "ressources"), Nom(nom), "etat.json");
+        var f = Path.Combine(Racine, Nom(nom), "etat.json");
+        if (r.Distant.Actif) r.Distant.CompteRendu(Nom(nom), Path.GetDirectoryName(f)!);
         try { return File.Exists(f) ? JsonNode.Parse(File.ReadAllText(f))! : new JsonObject(); }
         catch (Exception e) when (e is IOException or JsonException) { return new JsonObject(); }
     }

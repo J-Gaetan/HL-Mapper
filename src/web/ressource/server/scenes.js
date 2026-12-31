@@ -115,6 +115,17 @@ function allerVivant(s, v, cible, duree, net) {
 }
 
 let nuages = 0;
+/** Effet ou son pose sur la ligne de temps. g : l'objet qui le porte, sinon une place fixe. */
+function jouerEffet(s, e) {
+  const g = e.g === undefined ? null : s.groupes[e.g], objet = g && live.get(g.membres[0]?.id)?.handle, [x, y, z] = [e.x, e.y, e.z].map((v, i) => v + (g ? g.actuel[i] : 0));
+  try {
+    if (e.son) { Audio.playSoundAt(e.son, x, y, z, { range: e.portee || 5000, duration: 30, ...(AREA ? { map: AREA } : {}) }); return; }
+    const effet = Fx.create(`${NAME}:ligne:${nuages++ % 200}`, e.modele, { x, y, z, scale: e.echelle || 1, ttl: e.duree || 3 });
+    if (!effet) return;
+    enterArea(effet);
+    if (objet && e.suit) effet.attachTo(objet, { x: e.x, y: e.y, z: e.z });
+  } catch (error) { console.warn(`Ligne de temps, ${e.son || e.modele} refuse :`, String(error)); }
+}
 function allerScene(nom, etat, net) {
   const s = SCENES.get(String(nom).toLowerCase());
   if (!s) return false;
@@ -122,29 +133,52 @@ function allerScene(nom, etat, net) {
   if (!s.etats[cible] || stopped || !scenesPretes) return false;
   if (cible === s.courant && !s.minuterie) return true;
   clearInterval(s.minuterie); clearTimeout(s.retour); s.minuterie = s.retour = null;
+  if (cible === 0 && s.etats[0].envers === false) net = true; // retour d'un coup, au choix
+  const venant = s.courant;
   s.courant = cible;
-  for (const v of s.vivants) allerVivant(s, v, cible, net ? 0 : s.etats[cible].duree, net);
-  const bruit = s.etats[cible].son;
+  // Le retour au depart rejoue a l'envers la ligne de temps de l'etat qu'on quitte.
+  const envers = !net && cible === 0 && !!s.etats[venant].ligne, quelle = envers ? venant : cible;
+  const ligne = net ? null : s.etats[quelle].ligne || null, dansT = (debut, fin) => (envers ? [ligne.duree - fin, ligne.duree - debut] : [debut, fin]);
+  const aVenir = []; // ce qui part a un instant de la ligne
+  for (const v of s.vivants) {
+    const l = ligne && v.pistes?.[quelle];
+    if (!l) { allerVivant(s, v, cible, net ? 0 : ligne ? ligne.duree : s.etats[cible].duree, net); continue; }
+    const [a, b] = dansT(l.debut, l.fin); aVenir.push({ t: a, f: () => allerVivant(s, v, cible, Math.max(0, b - a), false) });
+  }
+  if (ligne) for (const e of ligne.effets || []) aVenir.push({ t: envers ? ligne.duree - e.t : e.t, f: () => jouerEffet(s, e) });
+  const bruit = ligne ? "" : s.etats[cible].son;
   if (bruit && !net) try { Audio.playSoundAt(bruit, s.centre.x, s.centre.y, s.centre.z, { range: 5000, duration: 30, ...(AREA ? { map: AREA } : {}) }); } catch (error) { console.warn(`Son refuse : ${bruit}`, String(error)); }
   const r = s.etats[cible], bouge = [];
   for (const g of s.groupes) {
     const but = g.poses[cible], vb = but[10], va = g.taille > 0.5 ? 1 : 0;
-    if (g.actuel.every((v, i) => Math.abs(v - but[i]) < 1e-4) && g.taille === vb) continue;
+    const l = ligne && g.pistes?.[quelle];
+    if (!l?.points?.length && g.actuel.every((v, i) => Math.abs(v - but[i]) < 1e-4) && g.taille === vb) continue;
+    if (l) {
+      const ici = { p: g.actuel.slice(), v: g.taille }, la = { p: but.slice(0, 10), v: vb }, [, fini] = dansT(l.debut, l.fin);
+      bouge.push({ g, b: la.p, vb, courbe: envers ? Mouvement.piste(la, ici, l) : Mouvement.piste(ici, la, l), fin: fini }); continue;
+    }
     if (!va && !vb) { poserGroupe(g, but.slice(0, 10), 0); continue; }
     bouge.push({ g, a: g.actuel.slice(), va, b: but.slice(0, 10), vb, style: net ? "net" : g.styles?.[cible] || r.style, retard: g.retards?.[cible] || 0 });
   }
-  const debuts = Mouvement.departs(bouge.map((m) => (m.va ? m.a : m.b)), net ? 0 : r.etale, r.ordre);
+  const debuts = Mouvement.departs(bouge.map((m) => (m.va ? m.a : m.b)), net || ligne ? 0 : r.etale, r.ordre);
   bouge.forEach((m, i) => { m.debut = debuts[i] + (net ? 0 : m.retard); });
-  if (r.nuage && !net) for (const m of bouge.filter((x) => x.va !== x.vb).slice(0, 12)) {
+  if (r.nuage && !net && !ligne) for (const m of bouge.filter((x) => x.va !== x.vb).slice(0, 12)) {
     const [x, y, z] = m.vb ? m.b : m.a;
     try { Fx.create(`${NAME}:nuage:${nuages++ % 60}`, NUAGE, { x, y, z, ttl: 3 }); } catch { /* effet refuse : la transition continue */ }
   }
   const depart = Date.now(), pas = Math.min(120, Math.max(33, bouge.length / 3)); // moins d'envois quand beaucoup d'objets bougent
   const avancer = () => {
     const t = (Date.now() - depart) / 1000;
-    let reste = false;
+    let reste = !!ligne && t < ligne.duree;
+    for (const x of aVenir) if (!x.fait && (t >= x.t || !reste)) { x.fait = true; x.f(); }
     for (const m of bouge) {
       if (m.fini) continue;
+      if (m.courbe) {
+        m.fini = t >= m.fin;
+        if (m.fini) { poserGroupe(m.g, m.b, m.vb); continue; }
+        const e = Mouvement.surPiste(m.courbe, envers ? ligne.duree - t : t);
+        poserGroupe(m.g, e.pose, e.taille); reste = true; continue;
+      }
       const k = r.duree > 0 ? Math.min(1, Math.max(0, (t - m.debut) / r.duree)) : t >= m.debut ? 1 : 0;
       if (k > 0 || m.style !== "net") { const e = Mouvement.etape(m.a, m.va, m.b, m.vb, k, m.style, r.hauteur); poserGroupe(m.g, e.pose, e.taille); }
       m.fini = k >= 1 || (m.style === "net" && k > 0);

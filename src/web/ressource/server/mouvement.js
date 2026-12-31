@@ -74,6 +74,59 @@ const Mouvement = (() => {
     const [p, y, r] = [pitch, yaw, roll].map((a) => (a * Math.PI) / 360), [sp, cp, sy, cy, sr, cr] = [Math.sin(p), Math.cos(p), Math.sin(y), Math.cos(y), Math.sin(r), Math.cos(r)];
     return [cr * sp * sy - sr * cp * cy, -cr * sp * cy - sr * cp * sy, cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy];
   }
-  return { relatif, composer, etape, departs, rotator, depuisAngles, mixer };
+  // ---- ligne de temps : des points, et un mouvement fluide entre eux
+
+  const COURBES = {
+    droit: (u) => u,
+    accelere: (u) => u * u * u,
+    freine: (u) => 1 - Math.pow(1 - u, 3),
+    ressort: (u) => 1 + 2.7 * Math.pow(u - 1, 3) + 1.7 * Math.pow(u - 1, 2),
+    rebond: (u) => { const n = 7.5625, d = 2.75; if (u < 1 / d) return n * u * u; if (u < 2 / d) return n * (u -= 1.5 / d) * u + 0.75; if (u < 2.5 / d) return n * (u -= 2.25 / d) * u + 0.9375; return n * (u -= 2.625 / d) * u + 0.984375; },
+    net: (u) => (u < 1 ? 0 : 1),
+  };
+  /** Pente d'une valeur a un point : nulle a un sommet, douce ailleurs, pour ne jamais depasser les points poses. */
+  function pente(a, b, c, h0, h1) {
+    const d0 = (b - a) / h0, d1 = (c - b) / h1;
+    if (d0 * d1 <= 0) return 0;
+    const w0 = 2 * h1 + h0, w1 = h1 + 2 * h0;
+    return (w0 + w1) / (w0 / d0 + w1 / d1);
+  }
+  /**
+   * Prepare la piste d'un objet. de, vers : { p: pose, v: taille de 0 a 1 }.
+   * l : { debut, fin, c, points: [{ t, p, v, c }] } ; c est la courbe suivie apres un point.
+   */
+  function piste(de, vers, l) {
+    // Cache au bout, l'objet n'a pas de place a lui : il prend celle du point voisin.
+    if (!de.v) de = { p: l.points?.[0]?.p || (vers.v ? vers.p : de.p), v: 0 };
+    if (!vers.v) vers = { p: l.points?.[l.points.length - 1]?.p || de.p, v: 0 };
+    const pts = [{ t: l.debut, p: de.p, v: de.v, c: l.c || "fluide" }, ...(l.points || []).map((x) => ({ t: x.t, p: x.p, v: x.v ?? 1, c: x.c || "fluide" })), { t: Math.max(l.fin, l.debut), p: vers.p, v: vers.v, c: "fluide" }];
+    const val = pts.map((x) => [...x.p, x.v]);
+    for (let i = 1; i < val.length; i++) if ([3, 4, 5, 6].reduce((s, k) => s + val[i][k] * val[i - 1][k], 0) < 0) for (const k of [3, 4, 5, 6]) val[i][k] = -val[i][k]; // le tour le plus court
+    const pentes = val.map((v, i) => v.map((x, k) => {
+      if (!i || i === val.length - 1 || pts[i - 1].c !== "fluide" || pts[i].c !== "fluide") return 0;
+      const h0 = pts[i].t - pts[i - 1].t, h1 = pts[i + 1].t - pts[i].t;
+      return h0 > 1e-4 && h1 > 1e-4 ? pente(val[i - 1][k], x, val[i + 1][k], h0, h1) : 0;
+    }));
+    return { pts, val, pentes };
+  }
+  /** Pose et taille d'une piste a l'instant t, en secondes. */
+  function surPiste({ pts, val, pentes }, t) {
+    const n = pts.length - 1, rendre = (v) => ({ pose: [...v.slice(0, 3), ...norme(v.slice(3, 7)), ...v.slice(7, 10)], taille: borner(v[10]) });
+    if (t <= pts[0].t && t < pts[1].t) return rendre(val[0]);
+    if (t >= pts[n].t) return rendre(val[n]);
+    let i = 0;
+    while (i < n - 1 && t >= pts[i + 1].t) i++;
+    const h = pts[i + 1].t - pts[i].t, u = h > 0 ? borner((t - pts[i].t) / h) : 1, a = val[i], b = val[i + 1];
+    if (pts[i].c === "fluide") {
+      const u2 = u * u, u3 = u2 * u, ha = 2 * u3 - 3 * u2 + 1, hb = 1 - ha, ga = (u3 - 2 * u2 + u) * h, gb = (u3 - u2) * h;
+      return rendre(a.map((x, k) => ha * x + hb * b[k] + ga * pentes[i][k] + gb * pentes[i + 1][k]));
+    }
+    const k = (COURBES[pts[i].c] || COURBES.droit)(u), v = mixer(a, b, k);
+    v.splice(3, 4, ...pivoter(a.slice(3, 7), b.slice(3, 7), borner(k)));
+    const r = rendre(v);
+    if (k > 1) r.taille = Math.max(0, v[10]); // le ressort depasse un peu avant de se poser
+    return r;
+  }
+  return { relatif, composer, etape, departs, rotator, depuisAngles, mixer, piste, surPiste, COURBES };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = Mouvement;

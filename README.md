@@ -9,9 +9,9 @@ Projet non officiel, sans lien avec les éditeurs du jeu ni avec Arcane MP. Aucu
 - Se promener dans les lieux du jeu, filtrer ce qu'on voit : solides, décors, terrain, collisions, repères.
 - Déplacer, tourner, masquer, dupliquer, remplacer un objet, un bâtiment ou un niveau entier.
 - Placer personnages, créatures, ennemis, lumières, sons, effets, textes, zones et murs invisibles, avec des trajets tracés à la souris.
-- Créer des scènes : plusieurs états d'une même pièce et la transition de l'un à l'autre.
+- Créer des scènes sur une ligne de temps : objets qui apparaissent, bougent et disparaissent, avec des effets et des sons du jeu.
 - Enregistrer des kits réutilisables ; tout est gardé dans un brouillon avec historique.
-- Envoyer la carte au serveur, qui la recharge sans déconnecter les joueurs.
+- Envoyer la carte au serveur, sur le même PC ou sur une autre machine en SFTP. Il la recharge sans déconnecter les joueurs.
 - Faire l'aller-retour avec Blender grâce à l'extension fournie.
 
 ## Installer

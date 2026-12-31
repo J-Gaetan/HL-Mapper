@@ -1,5 +1,15 @@
 # Versions
 
+## 0.7.0
+
+- Scènes : une ligne de temps, comme dans un logiciel de montage. Une piste par objet, une pour les effets, une pour les sons. Avance le curseur, bouge un objet, et un point se pose : le mouvement est fluide entre les points.
+- Apparitions, disparitions et animations toutes prêtes (grandir, tomber du ciel, sortir du sol, tourbillonner, transplaner, flotter…), avec effet et son. Elles posent des points que l'on retouche ensuite.
+- Effets et sons du jeu placés à l'instant voulu, sur un objet ou à un endroit fixe, avec un aperçu simple dans l'Atelier.
+- Lecture à l'endroit, à l'envers, ou depuis le curseur (Espace). Tout s'annule avec Ctrl+Z, point par point.
+- Les scènes des versions précédentes s'ouvrent telles quelles, converties en points.
+- Envoi direct vers un serveur dédié, en SFTP : Réglages, « sur une autre machine ». La connexion passe par le client SSH de Windows, avec une clé.
+- En ouvrant une scène, la vue se place devant.
+
 ## 0.6.3
 
 - Murs, sols et toits manquants : les grandes pièces du château ont leur point d'ancrage à plus de 100 m d'elles, et l'Atelier les croyait hors de la zone. Il se fie maintenant à la place qu'elles occupent vraiment (Longue Galerie, façades de la DCFM, des tours d'Astronomie, de l'Horloge et des Professeurs, cour du Quad…).

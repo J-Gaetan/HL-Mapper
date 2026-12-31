@@ -4,6 +4,7 @@ import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-
 import { $, el, api, avis, essayer, lire, retenir, deballer, nomDe, nombre, pluriel, O, versScene, versJeu, matrice, depuisMatrice, angles, quaternion } from './commun.js';
 import * as M from './matieres.js';
 import { abandonner, annoncer, demander, enAttente, plusTard, quandActif } from './flux.js';
+import Mouvement from '../src/web/ressource/server/mouvement.js';
 import { creerScenes } from './scenes.js';
 import { creerReperes } from './reperes.js';
 import { creerVisionneuse } from './visionneuse.js';
@@ -105,7 +106,7 @@ try { const v = JSON.parse(lire('atelier-affichage', '{}')); for (const k in v) 
 const caches = new Set(); // niveaux masques
 let isole = null; // { nom, chemins } : on ne montre que ces niveaux
 const niveaux = new Map(); // chemin -> { chemin, nom, lieu, role }
-const niveauVisible = (c) => (isole ? isole.chemins.has(c) : !caches.has(c));
+const niveauVisible = (c) => !c || (isole ? isole.chemins.has(c) : !caches.has(c)); // sans niveau : un ajout, qu'on voit toujours
 const familleVisible = (g, c) => voir[g] !== false && niveauVisible(c);
 
 /** Choisit les materiaux d'un lot d'instances selon le rendu demande. */
@@ -437,19 +438,24 @@ function modifier(ids, f) {
 }
 function valider(avant) {
   for (const [id] of avant) synchroniser(id);
-  sc.noter(avant.map(([id]) => id));
-  passe.push({ avant, ou: sc.courant, apres: avant.map(([id]) => [id, copie(modifs.get(id))]) });
+  const ids = avant.map(([id]) => id), photo = sc.courant && sc.photo(ids); // dans une scene, on retient aussi sa ligne de temps
+  sc.noter(ids);
+  historique(photo ? { photo: [photo, sc.photo(ids)] } : { avant, apres: avant.map(([id]) => [id, copie(modifs.get(id))]) });
+  rafraichir();
+}
+function historique(pas) {
+  passe.push(pas);
   if (passe.length > 200) passe.shift();
   futur.length = 0;
-  rafraichir();
 }
 function rejouer(de, vers, cote) {
   const p = de.pop();
   if (!p) return;
-  sc.arreter(); viv.animer(null); sc.retourner(p.ou); // chaque pas se rejoue dans l'etat ou il a ete fait
+  viv.animer(null); vers.push(p);
+  if (p.photo) { sc.remettre(p.photo[cote === 'avant' ? 0 : 1]); rafraichir(); return; }
+  if (sc.courant) sc.montrer(null, null); // fait hors de toute scene : on en sort
   for (const [id, e] of p[cote]) { if (e) modifs.set(id, copie(e)); else modifs.delete(id); synchroniser(id); }
   sc.noter(p[cote].map(([id]) => id));
-  vers.push(p);
   choisir(choix.filter((id) => fiche(id) && !modifs.get(id)?.masque));
   rafraichir();
 }
@@ -505,8 +511,8 @@ function boiteDe(ids) {
 const mobile = (id) => { const e = fiche(id); return !!e && !!(e.modele || e.pieces?.length); };
 function choisir(ids) {
   if (viv.trace && !(ids.length === 1 && ids[0] === viv.trace.id)) viv.finir();
-  reperes.choisir(null);
-  if (ids.length) sc.arreter();
+  reperes.choisir(null); sc.oublierVisee();
+  if (ids.length) sc.arreter(true);
   choisis = new Set(ids); choix = [...choisis];
   if (choix.length && choix.every(mobile)) placerPivot(); else poignee.detach();
   souligner(); inspecteur(); listeModifs(); viv.dessiner();
@@ -526,7 +532,7 @@ const bases = (e) => [matrice(e.t), ...(e.pieces ?? []).map((p) => matrice(p.t))
 
 poignee.addEventListener('dragging-changed', ({ value }) => {
   if (value) {
-    sc.arreter();
+    sc.arreter(true);
     if (touches.has('ShiftLeft') || touches.has('ShiftRight')) { const l = choix.filter(mobile).map((id) => copie(fiche(id))); if (l.length) { ajouter(l); avis(`Copie${l.length > 1 ? 's' : ''} : l'original reste en place.`); } } // Maj + glisser : on deplace une copie
     pivot.updateMatrixWorld();
     depart = { inverse: pivot.matrixWorld.clone().invert(), avant: choix.map((id) => [id, copie(modifs.get(id))]), m: choix.map((id) => [id, bases(fiche(id))]) };
@@ -746,7 +752,6 @@ function matieresDe(D, e) {
   }).catch(() => B.remove());
 }
 function habillerObjet(id, i, chemin) {
-  if (sc.enEtat()) { avis("La matière vaut pour toute la scène : reviens sur « Départ » pour la changer.", true); return; }
   editer((f) => { const h = lireHabits(f.habits), d = lireHabits(f.habits0 ?? ''); if (chemin) h.set(i, chemin); else if (d.has(i)) h.set(i, d.get(i)); else h.delete(i); f.habits = [...h].sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}=${v}`).join('|'); });
 }
 function choisirMatiere(e, i) {
@@ -1031,9 +1036,18 @@ const ouvrir = essayer(async (nom) => {
 });
 let etat = {};
 $('reglages').onclick = () => {
-  const a = el('input', { value: etat.ressources || '', placeholder: 'C:\\ArcaneMP\\resources' }), b = el('input', { value: etat.compte || '' });
-  const f = fenetre(el('h2', { textContent: 'Réglages' }), el('label', {}, el('span', { textContent: 'Dossier de ton serveur Arcane MP (celui de server.json), ou son dossier resources' }), a), el('label', {}, el('span', { textContent: 'Ton accountId (pour les commandes en jeu)' }), b), el('p', { className: 'petit', textContent: `Jeu : ${etat.jeu}` }), rangee(el('button', { className: 'fort', textContent: 'Enregistrer' }), fermer()));
-  f.onsubmit = essayer(async () => { etat = await api('reglages', { ressources: a.value, compte: b.value }); avis('Réglages enregistrés'); });
+  const d = etat.distant, ch = (v, o = {}) => el('input', { value: v ?? '', spellcheck: false, autocomplete: 'off', ...o }), lab = (t, c, titre) => el('label', { title: titre || '' }, el('span', { textContent: t }), c);
+  const a = ch(etat.ressources, { placeholder: 'C:\\ArcaneMP\\resources' }), b = ch(etat.compte), hote = ch(d?.adresse, { placeholder: '51.75.10.20' }), port = ch(d?.port ?? 22, { type: 'number', min: 1, max: 65535 }), qui = ch(d?.utilisateur, { placeholder: 'root' }), ou = ch(d?.dossier, { placeholder: '/home/arcane/server/resources' });
+  const choix = (v, t) => el('label', { className: 'c' }, el('input', { type: 'radio', name: 'lieu', value: v, checked: v === (d ? 'loin' : 'ici') }), el('span', { textContent: t }));
+  const dit = el('p', { className: 'petit', role: 'status', textContent: "La connexion passe par le client SSH de Windows, avec une clé. L'Atelier ne te demande jamais ton mot de passe." });
+  const distant = () => ({ adresse: hote.value, port: port.value, utilisateur: qui.value, dossier: ou.value });
+  const tester = el('button', { type: 'button', textContent: 'Tester la connexion' }), cle = el('button', { type: 'button', textContent: 'Installer la clé', hidden: true });
+  tester.onclick = async () => { tester.disabled = true; dit.textContent = 'Connexion…'; try { const r = await api('distant', distant()); dit.textContent = r.message; cle.hidden = !r.cle; if (r.dossier) ou.value = r.dossier; if (r.cle) dit.textContent = "Ton serveur ne connaît pas encore l'Atelier. Clique sur « Installer la clé » : une fenêtre s'ouvre, tu y tapes ton mot de passe une seule fois."; } catch (e) { dit.textContent = e.message; } finally { tester.disabled = false; } };
+  cle.onclick = async () => { try { const r = await api('distant', { ...distant(), installer: true }); dit.textContent = r.fenetre ? 'Tape ton mot de passe dans la fenêtre qui vient de s’ouvrir, puis clique de nouveau sur « Tester la connexion ».' : 'Ajoute cette ligne à ~/.ssh/authorized_keys sur ton serveur : ' + r.publique; } catch (e) { dit.textContent = e.message; } };
+  const loin = el('div', { className: 'bloc' }, el('div', { className: 'g2' }, lab('Adresse ou IP', hote), lab('Port SSH', port)), lab('Utilisateur', qui), lab('Dossier resources sur le serveur', ou), rangee(tester, cle), dit), ici = el('div', { className: 'bloc' }, lab('Dossier de ton serveur (celui de server.json), ou son dossier resources', a));
+  const f = fenetre(el('h2', { textContent: 'Réglages' }), el('div', { className: 'bloc' }, el('span', { textContent: 'Mon serveur Arcane MP est' }), choix('ici', 'sur ce PC'), choix('loin', 'sur une autre machine, en SFTP / SSH')), ici, loin, lab('Ton accountId (pour les commandes en jeu)', b), el('p', { className: 'petit', textContent: `Jeu : ${etat.jeu}` }), rangee(el('button', { className: 'fort', textContent: 'Enregistrer' }), fermer()));
+  const regler = () => { const l = f.elements.lieu.value === 'loin'; loin.hidden = !l; ici.hidden = l; }; f.onchange = regler; regler();
+  f.onsubmit = async (e) => { e.preventDefault(); try { etat = await api('reglages', { ressources: a.value, compte: b.value, distant: f.elements.lieu.value === 'loin' ? distant() : null }); $('d').close(); avis('Réglages enregistrés'); } catch (x) { console.error(x); avis(x.message, true); dit.textContent = x.message; } };
 };
 
 // ---------------------------------------------------------------- export
@@ -1058,7 +1072,7 @@ function exporter(quoi) {
   const affiches = [...tousIds()].filter(visible), n = new Set([...modifs.values()].filter((e) => e.cle || !e.masque).map((e) => e.id).concat(sc.liste.flatMap(sc.participants))).size;
   const defaut = quoi || (choix.length ? 'selection' : n ? 'projet' : 'affiche');
   const Q = el('fieldset', {}, el('legend', { textContent: 'Quoi' }), radio('quoi', 'selection', `La sélection (${pluriel(choix.length, 'objet')})`, defaut === 'selection', !choix.length), radio('quoi', 'affiche', `Tout ce qui est affiché (${pluriel(affiches.length, 'objet')})`, defaut === 'affiche', !affiches.length), radio('quoi', 'projet', `Mes changements (${nombre(n)})`, defaut === 'projet', !n));
-  const V = el('fieldset', {}, el('legend', { textContent: 'Vers' }), radio('vers', 'scene', 'Blender : une scène modifiable, chaque objet à sa place (.glb)', defaut !== 'projet'), radio('vers', 'separes', 'Blender : un fichier par modèle (.glb)', false), radio('vers', 'arcane', etat.ressources ? 'Arcane MP : envoyer sur mon serveur' : 'Arcane MP : ressource de serveur avec mes changements', defaut === 'projet', !n));
+  const V = el('fieldset', {}, el('legend', { textContent: 'Vers' }), radio('vers', 'scene', 'Blender : une scène modifiable, chaque objet à sa place (.glb)', defaut !== 'projet'), radio('vers', 'separes', 'Blender : un fichier par modèle (.glb)', false), radio('vers', 'arcane', etat.ressources || etat.distant ? 'Arcane MP : envoyer sur mon serveur' : 'Arcane MP : ressource de serveur avec mes changements', defaut === 'projet', !n));
   const opt = (k, titre, l, d) => { const s = el('select', { name: k }, ...l.map(([v, t]) => el('option', { value: v, textContent: t, selected: v === d }))); return el('label', {}, el('span', { textContent: titre }), s); };
   const cas = (k, t, on) => el('label', { className: 'c' }, el('input', { type: 'checkbox', name: k, checked: on }), el('span', { textContent: t }));
   const B = el('fieldset', {}, el('legend', { textContent: 'Contenu pour Blender' }), el('div', { className: 'g2' }, opt('textures', 'Textures', [['0', 'Aucune'], ['512', '512 px'], ['1024', '1024 px'], ['2048', '2048 px'], ['8192', "Taille d'origine"]], '1024'), opt('detail', 'Détail', [['0', 'Maximum'], ['1', 'Moyen'], ['2', 'Léger']], '0')),
@@ -1102,7 +1116,7 @@ async function suivre(nom, envoi, ligne) {
 }
 /** Un seul bouton : exporte avec les derniers reglages, et le serveur recharge la carte tout seul. */
 const envoyer = essayer(async () => {
-  if (!etat.ressources) { fenetre(el('h2', { textContent: 'Où est ton serveur ?' }), el('p', { style: 'margin:0', textContent: "Indique dans les Réglages le dossier de ton serveur Arcane MP, celui qui contient server.json. Ensuite, ce bouton y enverra ta carte en un clic, et le serveur la rechargera tout seul." }), rangee(el('button', { type: 'button', className: 'fort', textContent: 'Ouvrir les Réglages', onclick: () => { $('d').close(); $('reglages').click(); } }), fermer('Plus tard'))); return; }
+  if (!etat.ressources && !etat.distant) { fenetre(el('h2', { textContent: 'Où est ton serveur ?' }), el('p', { style: 'margin:0', textContent: "Indique dans les Réglages où se trouve ton serveur Arcane MP : un dossier de ce PC, ou une autre machine en SFTP. Ensuite, ce bouton y enverra ta carte en un clic, et le serveur la rechargera tout seul." }), rangee(el('button', { type: 'button', className: 'fort', textContent: 'Ouvrir les Réglages', onclick: () => { $('d').close(); $('reglages').click(); } }), fermer('Plus tard'))); return; }
   if (!sc.base.size && !sc.liste.length) throw new Error("Rien à envoyer : tu n'as encore rien changé.");
   if (!projet || projet === BROUILLON) { exporter('projet'); return; } // il lui faut un nom
   await versArcane(projet, true);
@@ -1112,16 +1126,18 @@ async function versArcane(nom, discret) {
   if (projet === BROUILLON && nom !== BROUILLON) repris = BROUILLON;
   if (projet !== nom) { if ((await api('projets')).some((p) => p.nom === nom)) throw new Error(`Un projet « ${nom} » existe déjà : choisis un autre nom, ou ouvre-le.`); nommer(nom); }
   await garder();
+  if (etat.distant) avis(`Envoi vers ${etat.distant.adresse}…`);
   const s = sc.pourArcane(), l = [...sc.base.values()].filter((e) => !s.pris.has(e.id)), objets = s.objets, vivants = l.filter((e) => e.vif && !e.masque).map(viv.element);
   for (const e of l) if (!e.masque && !e.vif) for (const m of morceauxDe(e)) objets.push({ nom: m.morceau < 0 ? e.nom : nomDe(m.modele), modele: m.modele, habits: m.habits, t: m.ou.t, collision: e.collision, couche: e.couche });
   const r = await api('exporter', { nom, carte, cacher: [...l.filter((e) => e.cle).map((e) => e.cle), ...s.cacher], objets, vivants, scenes: s.scenes });
   retenir('atelier-envoi', nom);
-  if (discret && r.surServeur && !r.programmes) { suivre(nom, r.envoi, null); return; }
+  if (etat.relais) { avis('Carte déposée dans ton dossier. Ce dossier n’est pas celui d’un serveur : à toi de la faire suivre.'); if (discret) return; }
+  else if (discret && r.surServeur && !r.programmes) { suivre(nom, r.envoi, null); return; }
   const suivi = el('p', { className: 'petit', role: 'status' });
   fenetre(el('h2', { textContent: r.surServeur ? 'Carte envoyée' : 'Carte exportée' }), el('p', { style: 'margin:0', textContent: [r.places && `${pluriel(r.places, 'objet')} placé${r.places > 1 ? 's' : ''}`, r.vivants && `${pluriel(r.vivants, 'élément')} vivant${r.vivants > 1 ? 's' : ''}`, r.masques && `${pluriel(r.masques, 'objet')} du jeu masqué${r.masques > 1 ? 's' : ''}`, s.scenes.length && pluriel(s.scenes.length, 'scène')].filter(Boolean).join(', ') + '.' }), s.scenes.length ? el('p', { className: 'petit', textContent: `En jeu : ${s.scenes.map((k) => `/${nom} scene ${k.nom}`).join(', ')}` }) : '', el('p', { className: 'petit', textContent: r.dossier }),
     el('p', { style: 'margin:0', textContent: !r.surServeur ? "Copie ce dossier dans resources sur ton serveur, ou indique son emplacement dans Réglages pour que ce soit automatique." : r.nouveau ? `Première fois : tape refresh puis ensure ${nom} dans la console du serveur, ou relance-le. Ensuite, « Envoyer » suffira.` : r.programmes ? `L'Atelier a évolué : tape une fois ensure ${nom} dans la console du serveur. Ensuite, « Envoyer » suffira.` : 'Le serveur la recharge tout seul, sans déconnecter personne.' }), suivi,
-    rangee(el('button', { type: 'button', textContent: 'Ouvrir le dossier', onclick: essayer(() => api('montrer', { dossier: r.dossier })) }), fermer()));
-  if (r.surServeur) suivre(nom, r.envoi, suivi);
+    rangee(r.distant ? '' : el('button', { type: 'button', textContent: 'Ouvrir le dossier', onclick: essayer(() => api('montrer', { dossier: r.dossier })) }), fermer()));
+  if (r.surServeur && !etat.relais) suivre(nom, r.envoi, suivi);
 }
 
 /** Applique ce que l'addon Blender a renvoye. */
@@ -1150,7 +1166,7 @@ const reprendre = essayer(async (nom) => {
 
 $('aide').onclick = () => {
   const d = el('dl');
-  for (const [k, t] of [['Clic droit maintenu', 'regarder autour'], ['Z Q S D', 'se déplacer'], ['A / E', 'descendre / monter'], ['Maj', 'aller plus vite'], ['Molette', 'avancer ; avec le clic droit : vitesse'], ['Clic', "sélectionner selon le menu « Clic »"], ['Double-clic', 'prendre le bâtiment ou lieu entier'], ['Entrée', 'finir un trajet'], ['Clic gauche glissé', 'sélectionner dans un cadre'], ['Maj + clic ou cadre', 'ajouter à la sélection'], ['1 2 3', 'déplacer, tourner, taille'], ['F', 'centrer sur la sélection'], ['G', 'poser au sol'], ['Maj + glisser une flèche', 'déplacer une copie'], ['O', 'vue de dessus, sans plafond'], ['P', 'se promener à pied'], ['Suppr', 'masquer ou supprimer'], ['Ctrl+D', 'dupliquer'], ['Ctrl+C / X / V', 'copier, couper, coller'], ['Ctrl+Z / Y', 'annuler, rétablir']]) d.append(el('dt', {}, el('kbd', { textContent: k })), el('dd', { textContent: t }));
+  for (const [k, t] of [['Clic droit maintenu', 'regarder autour'], ['Z Q S D', 'se déplacer'], ['A / E', 'descendre / monter'], ['Maj', 'aller plus vite'], ['Molette', 'avancer ; avec le clic droit : vitesse'], ['Clic', "sélectionner selon le menu « Clic »"], ['Double-clic', 'prendre le bâtiment ou lieu entier'], ['Entrée', 'finir un trajet'], ['Espace', 'lire ou arrêter la scène'], ['Clic gauche glissé', 'sélectionner dans un cadre'], ['Maj + clic ou cadre', 'ajouter à la sélection'], ['1 2 3', 'déplacer, tourner, taille'], ['F', 'centrer sur la sélection'], ['G', 'poser au sol'], ['Maj + glisser une flèche', 'déplacer une copie'], ['O', 'vue de dessus, sans plafond'], ['P', 'se promener à pied'], ['Suppr', 'masquer ou supprimer'], ['Ctrl+D', 'dupliquer'], ['Ctrl+C / X / V', 'copier, couper, coller'], ['Ctrl+Z / Y', 'annuler, rétablir']]) d.append(el('dt', {}, el('kbd', { textContent: k })), el('dd', { textContent: t }));
   fenetre(el('h2', { textContent: 'Raccourcis' }), d, fermer());
 };
 
@@ -1180,13 +1196,24 @@ const reperes = creerReperes({ scene, camera, lots, niveauVisible, masque: (c) =
 // ---------------------------------------------------------------- scenes
 
 const sc = creerScenes({
-  element: (e) => viv.element(e), eclat: (...a) => viv.eclat(...a), get eclats() { return viv.eclats; }, lampes: () => regard2.allumer(), sons: async (q) => (await api('recherche?genre=sons&q=' + encodeURIComponent(q))).modeles.slice(0, 40).map(nomDe),
+  element: (e) => viv.element(e), eclat: (...a) => viv.eclat(...a), get eclats() { return viv.eclats; }, lampes: () => regard2.allumer(),
+  monde: scene, actif: (ms) => actif(ms), boiteDe, historique: (a, b) => historique({ photo: [a, b] }),
   modifs, copie, change, synchroniser, natif, fiche, bouge, instances, poser, placer, reposer, modifier, choisir, choix: () => choix, rafraichir, morceaux: morceauxDe, fenetre, fermer, confirmer, devant, garder: () => aEnregistrer(), projet: () => projet,
   oublierHistorique: () => { passe.length = futur.length = 0; },
-  allerA: async (l) => { // va voir une scene : la charge si elle est loin, la cadre sinon
+  allerA: async (l) => { // va voir une scene quand elle est loin : la charge, puis se place devant
     if (!l.length) return;
     const c = [0, 1].map((i) => l.reduce((a, e) => a + e.t[i], 0) / l.length), [x, y] = versJeu(camera.position, camera.quaternion, camera.scale);
+    if (Math.hypot(c[0] - x, c[1] - y) <= 1500) return;
     if (Math.hypot(c[0] - x, c[1] - y) > +$('rayon').value) await aller(c[0], c[1]);
+    const lieux3 = l.map((e) => versScene(e.t)[0]), b = new THREE.Box3().setFromPoints(lieux3), taille = b.getSize(new THREE.Vector3()).length(), d = taille > 30 ? Math.min(40, taille * 0.7) : Math.max(3.5, Math.min(8, taille * 0.5));
+    const m = lieux3.reduce((a, v) => a.add(v), new THREE.Vector3()).divideScalar(l.length); m.y = lieux3.map((v) => v.y).sort((p, q) => p - q)[l.length >> 1]; // a hauteur de l'objet du milieu
+    // Dans une piece, on recule du cote ou il y a le plus de place, sans traverser les murs.
+    const cibles = [...tousLots()].filter((im) => im.visible), oeil = m.clone().add(new THREE.Vector3(0, 1.7, 0)); let place = null, libre = 0;
+    for (let k = 0; k < 8; k++) {
+      const v = new THREE.Vector3(Math.cos(k * Math.PI / 4), 0.12, Math.sin(k * Math.PI / 4)).normalize(); rayon3.set(oeil, v);
+      const h = rayon3.intersectObjects(cibles, false).find((i) => !horsJeu(i)), r = Math.min(d, h ? h.distance - 0.6 : d); if (r > libre) { libre = r; place = v.multiplyScalar(r); }
+    }
+    if (place) { camera.position.copy(oeil).add(place); camera.lookAt(m.x, m.y - libre * 0.15, m.z); actif(); }
   },
 });
 
@@ -1245,7 +1272,7 @@ addEventListener('keydown', (e) => {
   if (viv.trace && ['enter', 'escape', 'delete', 'backspace'].includes(k)) { e.preventDefault(); if (k === 'enter' || k === 'escape') viv.finir(); else viv.retirerPoint(); return; }
   if (e.code === 'Digit1') outil('translate'); else if (e.code === 'Digit2') outil('rotate'); else if (e.code === 'Digit3') outil('scale');
   else if (k === 'f') centrer(); else if (k === 'g') poserAuSol(); else if (k === 'p') regard2.marcher(); else if (k === 'o') regard2.basculerDessus();
-  else if (e.code === 'Space') e.preventDefault(); else if (k === 'delete' || k === 'backspace') supprimer(); else if (k === 'escape') { if (viv.anime) viv.animer(null); else if (regard2.pied) regard2.marcher(false); else choisir([]); }
+  else if (e.code === 'Space') { e.preventDefault(); if (sc.courant && !regard2.pied && !e.repeat) { sc.jouerDepuisIci(); return; } } else if (k === 'delete' || k === 'backspace') { if (!sc.effacerVisee()) supprimer(); } else if (k === 'escape') { if (viv.anime) viv.animer(null); else if (regard2.pied) regard2.marcher(false); else choisir([]); }
   touches.add(e.code);
 });
 addEventListener('keyup', (e) => touches.delete(e.code)); addEventListener('blur', () => { touches.clear(); regard = null; });
@@ -1321,4 +1348,4 @@ async function demarrer() {
   if (d) await aller(d.x, d.y);
 }
 demarrer().catch((e) => { $('vt') ? ($('vt').textContent = 'Problème au démarrage', $('vd').textContent = e.message) : avis(e.message, true); });
-Object.assign(window, { atelier: { viv, kits, garder, envoyer, arret: false, M, camera, scene, modifs, index, lots, poses, niveaux, voir, caches, choisir, viser, aller, poserNeuf, etendre, boiteDe, centrer, elements, menage, formes, details, affiner, actif, enAttente, abandonner, prendreNiveaux, isoler, dansCadre, pivot, poignee, reprendre, get choix() { return choix; }, get enCours() { return enCours; }, versScene, versJeu, angles, quaternion, fiche, matrice, supprimer, dupliquer, annuler, refaire, rendu, sc, reperes, regard2, fichiers, visionneuse, ouTrouver, poserAuSol, habillerObjet, debuterRemplacement, remplacerPar } });
+Object.assign(window, { atelier: { viv, kits, garder, envoyer, arret: false, M, camera, scene, modifs, index, lots, poses, niveaux, voir, caches, choisir, viser, aller, poserNeuf, etendre, boiteDe, centrer, elements, menage, formes, details, affiner, actif, enAttente, abandonner, prendreNiveaux, isoler, dansCadre, pivot, poignee, reprendre, get choix() { return choix; }, get enCours() { return enCours; }, versScene, versJeu, angles, quaternion, fiche, matrice, supprimer, dupliquer, annuler, refaire, rendu, sc, reperes, regard2, fichiers, visionneuse, ouTrouver, poserAuSol, habillerObjet, debuterRemplacement, remplacerPar, Mouvement } });

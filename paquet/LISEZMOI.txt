@@ -55,20 +55,29 @@ FICHIERS DU JEU (bouton en haut)
   Matieres : "Changer" remplace la matiere d'un objet. Onglet Objets, "Animes" : creatures et personnages.
 
 SCENES (bouton Scenes, en haut)
-  Une scene, c'est une piece qui se transforme : cours, duel, bal...
+  Une scene, c'est un moment ou ta carte s'anime : des objets apparaissent, bougent ou disparaissent, avec des effets
+  et des sons. Elle se regle sur une ligne de temps, en bas de la vue.
   Onglet Lieux : cherche "dada", puis "Entrer : DADA 3 Classroom" pour arriver dans la salle de DCFM.
   La grotte de la salle des cartes n'apparait que si tu la demandes : cherche "sanctum".
-  1. Nouvelle scene : donne un nom a la scene, puis au premier etat (ex. Duel).
-  2. Dans cet etat, deplace, tourne, masque ou ajoute des objets. "Remplacer par..." change le modele sur place.
-     Rien de tout ca ne touche les autres etats. "Depart" est la piece quand le serveur demarre.
-  3. "Voir le passage" joue la transition. "Mouvement" regle le style, la duree et l'ordre des departs.
-     Un objet choisi peut avoir son propre style et son propre retard (panneau de droite).
-     On peut y ajouter un son au passage. Les lumieres changent en douceur, les personnages marchent jusqu'a leur
-     nouvelle place ; sons, effets et creatures peuvent n'exister que dans un etat.
-  4. "Declencheur" : commande, touche F pres d'un point, entree dans une zone, toute seule en boucle, ou selon
-     l'heure du jeu. "Tout enchainer" montre la boucle ici.
-  5. Exporter > Arcane MP. En jeu : /<nom> scene <scene> <etat>, ou sans etat pour passer au suivant.
-     Depuis un script : Exports.get("<nom>", "map").setScene("Salle de duel", "Duel")
+  1. "Nouvelle scene" : donne-lui un nom. Le curseur rouge est a 0 : c'est la carte au depart.
+  2. Faire apparaitre un objet : clique dessus dans la vue, puis "Faire apparaitre" (grandir, tomber du ciel, sortir du
+     sol...). L'effet et le son viennent avec. "Faire disparaitre" et "Animer" marchent pareil.
+     Plusieurs objets choisis : ils partent l'un apres l'autre.
+  3. Faire bouger un objet : avance le curseur en cliquant sur la regle, puis deplace, tourne ou agrandis l'objet.
+     Un point se pose tout seul. Avance encore, bouge encore : le mouvement est fluide entre les points.
+  4. Sur la ligne : glisse un losange pour changer l'instant, glisse la barre pour decaler tout le mouvement.
+     Clique un losange pour choisir comment l'objet y arrive (fluide, en rebondissant, d'un coup...). Suppr l'enleve.
+     Losange creux : l'objet apparait ou disparait. Alt pendant le glisser : au centieme de seconde.
+  5. "+ Effet" et "+ Son" : a l'instant du curseur, sur l'objet choisi, ou au centre de la vue si rien n'est choisi.
+     Ici, les effets sont remplaces par de simples particules, et les sons ne s'entendent pas : les vrais sont en jeu.
+  6. Espace, ou "Lire" : joue la scene depuis le curseur. La fleche a gauche la joue a l'envers.
+  "Bouger cree un point" decoche : bouger un objet deplace tout son mouvement, sans ajouter de point.
+  "+ Etape" ajoute une autre ligne de temps a la suite, jouee quand on declenche la scene de nouveau.
+  "Declencheur" : commande, touche F pres d'un point, entree dans une zone, toute seule en boucle, ou selon l'heure
+  du jeu. Le retour au depart se fait a l'envers, ou d'un coup.
+  Exporter > Arcane MP. En jeu : /<nom> scene <scene>, ou /<nom> scene <scene> Depart pour revenir.
+  Depuis un script : Exports.get("<nom>", "map").setScene("Salle de duel", "Fin")
+  Les lumieres changent en douceur et les personnages marchent, mais sans points au milieu.
   Les objets d'une scene sont des copies : on ne peut plus s'asseoir a un pupitre ni ouvrir une porte copiee.
   Un objet ne peut servir que dans une seule scene.
 
@@ -82,11 +91,14 @@ EXPORTER
   Changer la forme d'un modele demande Unreal Engine 4.27.2 : l'addon s'en sert pour le remettre en jeu.
 
 ARCANE MP
-  Reglages : indique le dossier de ton serveur (celui de server.json) et ton accountId.
+  Reglages : dis ou est ton serveur, et ton accountId.
+    Sur ce PC : le dossier de server.json.
+    Sur une autre machine (serveur dedie), en SFTP / SSH : adresse, utilisateur et dossier resources, puis "Tester la
+    connexion". La premiere fois, "Installer la cle" ouvre une fenetre ou tu tapes ton mot de passe : l'Atelier ne le
+    voit pas. La cle est rangee dans le dossier .ssh de ton compte Windows.
   Bouton "Envoyer" : la carte part sur le serveur. La premiere fois, tape dans sa console : refresh, puis ensure <nom>.
   Ensuite "Envoyer" suffit : le serveur la recharge tout seul en une seconde, sans deconnecter personne, et
   l'Atelier affiche ce que le serveur a vraiment place, ou refuse.
-  Serveur loue ailleurs : envoie le fichier map.json du dossier de la carte a la place de l'ancien, il se recharge aussi.
   En jeu : /<nom> check dit ce qui s'affiche vraiment, /<nom> recharger relit la carte.
 
 CLAVIER
@@ -96,6 +108,7 @@ CLAVIER
   Ctrl+D                  dupliquer                 Ctrl+C/X/V copier, couper, coller
   Ctrl+Z / Y              annuler, retablir         F          centrer sur la selection
   G                       poser au sol              Entree     finir un trajet
+  Espace                  lire ou arreter la scene  Suppr      enlever le point choisi sur la ligne
   Maj + glisser une fleche : deplacer une copie
 
 A SAVOIR
