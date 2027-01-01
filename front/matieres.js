@@ -1,6 +1,6 @@
 // Materiaux : textures du jeu envoyees telles quelles a la carte graphique, ou couleurs simples.
 import * as THREE from 'three';
-import { deballer, nomDe } from './commun.js';
+import { deballer, nomDe, O } from './commun.js';
 import { annoncer, demander, insister, quandMatieres } from './flux.js';
 
 const TEINTES = [[/^(?!.*(stone|cobble|floor|rock|brick|wall_|ground|dirt|mud|blend|flake|wood|moss)).*(river|lake|ocean|waterfall|_water|water_)/i, 0x456470], [/leaf|leaves|foliage|ivy|grass|moss|bush|fern|tree|hedge|plant|pine/i, 0x7d9457], [/bark|branch|trunk|wood|plank|beam|timber|door|crate|barrel/i, 0x9b7a55],
@@ -78,11 +78,28 @@ export const descriptions = new Map(); // chemin -> ce que le serveur sait du ma
 const manquants = new Set(); let rappel = () => {};
 /** Previent quand un materiau deja demande a l'affichage est enfin decrit. */
 export const quandDecrit = (f) => { rappel = f; };
-quandMatieres((l) => { let utile = false; for (const d of l) { descriptions.set(d.c, d); const r = attendus.get(d.c); if (r) { attendus.delete(d.c); for (const f of r) f(); } if (manquants.delete(d.c)) { texturees.delete(d.c); texturees.delete(`loin|${d.c}`); utile = true; } } if (utile) rappel(); });
-const attendus = new Map();
+quandMatieres((l) => { let utile = false; for (const d of l) { descriptions.set(d.c, d); const r = attendus.get(d.c); if (r) { attendus.delete(d.c); for (const f of r) f(); } if (manquants.delete(d.c)) { for (const k of variantes.get(d.c) ?? []) texturees.delete(k); variantes.delete(d.c); texturees.delete(d.c); texturees.delete(`loin|${d.c}`); utile = true; } } if (utile) rappel(); });
+const attendus = new Map(), variantes = new Map(); // variantes : materiau -> versions peintes deja affichees sans savoir ce qu'il est
 /** Attend que ces materiaux soient decrits. */
 export function assurer(chemins) { annoncer(chemins); return Promise.all(chemins.filter((c) => !descriptions.has(c)).map((c) => new Promise((r) => { if (!attendus.has(c)) attendus.set(c, []); attendus.get(c).push(r); }))); }
-export const inconnu = (chemin) => !!chemin && !descriptions.has(chemin);
+const nu = (chemin) => { const i = chemin.indexOf('#'); return i < 0 ? chemin : chemin.slice(0, i); };
+export const inconnu = (chemin) => !!chemin && !descriptions.has(nu(chemin));
+export const decrite = (chemin) => descriptions.get(nu(chemin));
+
+/** Part d'une image posee par-dessus la premiere. Memes regles que Melanges.cs : a = base + masque + ce qui regarde le ciel, g = fixe + peinture des sommets. */
+const dosage = (c, r, v, b, a, masque, n) => { const x = c.base + c.masque * masque + c.haut * Math.min(1, Math.max(0, c.pente * n + c.decalage)), g = c.fixe + c.poids[0] * r + c.poids[1] * v + c.poids[2] * b + c.poids[3] * a; return Math.min(1, Math.max(0, c.somme ? x + g : x * g)); };
+/** La matiere portee par un objet dont la peinture est partout la meme (#F0A8) : une image qui recouvre tout prend la place de la premiere, une image invisible disparait. */
+function peindre(d, code) {
+  if (!d?.couches) return d;
+  const t = [...code].map((x) => parseInt(x, 16) / 15), l = d.couches.map((c) => ({ ...c, fixe: c.fixe + c.poids.reduce((s, p, i) => s + p * t[i], 0), poids: [0, 0, 0, 0] })); let r = { ...d };
+  for (let i = 0; i < l.length; i++) {
+    const c = l[i]; if (c.masque || c.haut) continue;
+    const k = dosage(c, 0, 0, 0, 0, 0, 0);
+    if (k <= 0.01) l.splice(i--, 1);
+    else if (k >= 0.985) { const f = c.coeur + c.bord > 0 ? 1 - 0.62 * c.coeur + 0.06 * c.bord : 1; r = { ...r, couleur: c.couleur, teinte: c.teinte.map((v) => v * f), delave: c.delave, echelle: c.echelle, monde: c.monde }; l.splice(0, i + 1); i = -1; }
+  }
+  return { ...r, couches: l.length ? l : undefined, masque: l.some((c) => c.masque) ? r.masque : '' };
+}
 
 // La carte lointaine s'efface la ou le detail est charge : des trous ronds, et un leger recul pour ne jamais passer devant lui.
 export const TROUS = 24;
@@ -95,16 +112,60 @@ function eloigner(s) {
 }
 export const lointaine = (chemin) => texturee(chemin, 256, undefined, true);
 
+/** Ajoute les autres images d'un materiau : mousse, salissure, seconde brique. Elles arrivent apres la premiere, sans recompiler. */
+const origine = { v: new THREE.Vector3(), get value() { return this.v.set(O.x / 100, O.z / 100, O.y / 100); } }; // la scene est recentree ou l'on est : les images projetees, elles, ne bougent pas
+function melanger(m, d, prendre, encore) {
+  const l = d.couches ?? [], peinte = l.some((c) => c.poids.some(Boolean)), V = () => [new THREE.Vector4(), new THREE.Vector4()];
+  const u = { origine, deux: { value: null }, trois: { value: null }, dosages: { value: null }, poids: { value: V() }, dose: { value: V() }, regle: { value: V() }, teintes: { value: V() }, place: { value: V() }, suite: { value: new THREE.Vector4(0, d.echelleMasque ?? 1, d.monde ?? 0, d.serre ?? 0.57) } };
+  m.userData.images = [];
+  const masque = d.masque && !d.opacite ? prendre(d.masque, false).then((t) => { u.dosages.value = t; m.userData.images.push(t); return true; }).catch(() => false) : Promise.resolve(false);
+  l.forEach(async (c, i) => {
+    try {
+      const [t, avec] = await Promise.all([prendre(c.couleur, true), masque]); if (!encore()) return; m.userData.images.push(t); (i ? u.trois : u.deux).value = t;
+      u.poids.value[i].fromArray(c.poids); u.regle.value[i].set(c.pente, c.decalage, c.somme ? 1 : 0, 1); u.teintes.value[i].set(...c.teinte, c.delave); u.place.value[i].set(c.echelle, c.monde, c.coeur, c.bord); u.dose.value[i].set(c.fixe, c.base + (avec ? 0 : c.masque * 0.5), avec ? c.masque : 0, c.haut);
+    } catch (e) { if (!e.abandon) console.warn(c.couleur, e.message); }
+  });
+  return {
+    cle: `couches${peinte ? 'p' : ''}${d.masque && !d.opacite ? d.canalMasque : ''}${d.monde ? 'm' : ''}`,
+    poser(s) {
+      Object.assign(s.uniforms, u);
+      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vLieu; varying vec3 vFace; ${peinte ? 'attribute vec4 peinture; varying vec4 vPeinture;' : ''}`).replace('#include <project_vertex>', `#include <project_vertex>
+        vec4 lieu = vec4( transformed, 1.0 ); vec3 face = objectNormal; mat4 pose = modelMatrix;
+        #ifdef USE_INSTANCING
+        pose = pose * instanceMatrix;
+        #endif
+        vLieu = ( pose * lieu ).xyz; vFace = mat3( pose ) * ( face / max( vec3( dot( pose[ 0 ].xyz, pose[ 0 ].xyz ), dot( pose[ 1 ].xyz, pose[ 1 ].xyz ), dot( pose[ 2 ].xyz, pose[ 2 ].xyz ) ), 1e-8 ) );${peinte ? '\nvPeinture = peinture;' : ''}`);
+      s.fragmentShader = s.fragmentShader.replace('#include <map_pars_fragment>', `#include <map_pars_fragment>
+        varying vec3 vLieu; varying vec3 vFace; ${peinte ? 'varying vec4 vPeinture;' : 'const vec4 vPeinture = vec4( 1.0 );'} uniform sampler2D deux, trois, dosages; uniform vec4 poids[ 2 ], dose[ 2 ], regle[ 2 ], teintes[ 2 ], place[ 2 ], suite; uniform vec3 origine;
+        vec3 projeter( sampler2D t, vec3 n, float taille ) {
+          vec3 p = -( vLieu + origine ) / taille, a = dFdx( vLieu ) / -taille, b = dFdy( vLieu ) / -taille, k = max( abs( n ) - suite.w, 0.0 ); k /= max( k.x + k.y + k.z, 1e-4 );
+          return k.x * textureGrad( t, p.zy, a.zy, b.zy ).rgb + k.z * textureGrad( t, p.xy, a.xy, b.xy ).rgb + k.y * textureGrad( t, p.xz, a.xz, b.xz ).rgb;
+        }
+        vec3 couche( vec3 c, sampler2D t, int i, float m, vec3 n ) {
+          float a = dose[ i ].y + dose[ i ].z * m + dose[ i ].w * clamp( regle[ i ].x * n.y + regle[ i ].y, 0.0, 1.0 ), g = dose[ i ].x + dot( poids[ i ], vPeinture ), k = regle[ i ].w * clamp( regle[ i ].z > 0.5 ? a + g : a * g, 0.0, 1.0 );
+          vec3 v = place[ i ].y > 0.0 ? projeter( t, n, place[ i ].y ) : texture2D( t, vMapUv * place[ i ].x ).rgb; float face = abs( dot( n, normalize( cameraPosition - vLieu ) ) );
+          v = max( mix( v, vec3( dot( v, vec3( 0.3, 0.59, 0.11 ) ) ), teintes[ i ].w ), 0.0 ) * teintes[ i ].rgb * max( 1.0 - place[ i ].z * face + place[ i ].w * pow( 1.0 - face, 6.0 ), 0.0 );
+          return mix( c, min( v, 1.0 ), k );
+        }`).replace('#include <alphamap_fragment>', `vec3 versDehors = normalize( vFace );
+        ${d.monde ? `diffuseColor.rgb = min( diffuse * max( projeter( map, versDehors, suite.z ), 0.0 ), 1.0 );` : ''}
+        float part = ${d.masque && !d.opacite ? `texture2D( dosages, vMapUv * suite.y ).${d.canalMasque}` : '0.0'};
+        ${l.length ? 'diffuseColor.rgb = couche( diffuseColor.rgb, deux, 0, part, versDehors );' : ''}${l.length > 1 ? ' diffuseColor.rgb = couche( diffuseColor.rgb, trois, 1, part, versDehors );' : ''}
+        #include <alphamap_fragment>`);
+    },
+  };
+}
+
 const texturees = new Map();
 /** Materiau texture. Il s'affiche en couleur simple tant que ses images arrivent. */
 export function texturee(chemin, q = qualite, prete, loin) {
+  const teint = chemin.indexOf('#'); if (teint >= 0 && (loin || descriptions.has(nu(chemin)) && !decrite(chemin).couches)) return texturee(nu(chemin), q, prete, loin); // une seule image : rien a doser
   const cle = loin ? `loin|${chemin}` : q === qualite ? chemin : `${q}|${chemin}`;
   if (texturees.has(cle)) { prete?.(texturees.get(cle).attente ?? null); return texturees.get(cle); }
-  const d = descriptions.get(chemin), base = teinte(nomDe(chemin || 'pierre'));
+  const d = teint >= 0 ? peindre(decrite(chemin), chemin.slice(teint + 1)) : descriptions.get(chemin), base = teinte(nomDe(nu(chemin) || 'pierre'));
   const m = new THREE.MeshLambertMaterial({ color: base, side: THREE.DoubleSide, wireframe: filaire });
   texturees.set(cle, m);
   if (loin) { m.onBeforeCompile = eloigner; m.customProgramCacheKey = () => 'loin'; }
-  if (!d) { if (chemin) manquants.add(chemin); return m; }
+  if (!d) { if (chemin) { const c = nu(chemin); manquants.add(c); if (c !== chemin) { if (!variantes.has(c)) variantes.set(c, new Set()); variantes.get(c).add(cle); } } return m; }
   if (d.fond === 'decal') { m.transparent = true; m.depthWrite = false; m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -4; m.opacity = 0; }
   else if (d.fond === 'transparent') { m.transparent = true; m.depthWrite = false; m.opacity = 0.5; }
   if (d.fond === 'rien') { m.visible = false; return m; }
@@ -123,16 +184,21 @@ export function texturee(chemin, q = qualite, prete, loin) {
     if (d.gris) retouches.push(['#include <map_fragment>', 'diffuseColor.rgb *= texture2D( map, vMapUv ).r * 2.0;']); // relief du tissu seulement, sur la couleur de l'etoffe
     if (d.iris) retouches.push(['#include <map_fragment>', `#include <map_fragment>\n float rIris = length( vMapUv - 0.5 ); diffuseColor.rgb = mix( vec3( ${d.iris.map((v) => Math.min(1, v * 2.2).toFixed(3)).join(', ')} ), diffuseColor.rgb, smoothstep( 0.13, 0.15, rIris ) ); diffuseColor.rgb *= smoothstep( 0.045, 0.06, rIris );`]); // le jeu dessine l'iris par calcul
     if (d.teinte) m.color.setRGB(...d.teinte); else if (couleur) m.color.set(0xffffff);
+    const fois = (d.echelle ?? 1).toFixed(4);
+    // Le materiau du jeu repete son image, la delave et l'eclaircit.
+    const c4 = d.cadre?.map((v) => v.toFixed(5));
+    if (couleur && !d.motif && !d.gris && !d.iris && (d.echelle || d.delave || d.cadre || d.rond || d.teinte?.some((v) => v > 1))) retouches.push(['#include <map_fragment>', `${c4 ? `vec4 vue = textureGrad( map, vec2( ${c4[0]}, ${c4[1]} ) + clamp( fract( vMapUv ), 0.004, 0.996 ) * vec2( ${c4[2]}, ${c4[3]} ), dFdx( vMapUv ) * ${c4[2]}, dFdy( vMapUv ) * ${c4[3]} );` : `vec4 vue = texture2D( map, vMapUv * ${fois} );`} diffuseColor.a *= vue.a${d.rond ? ' * smoothstep( 0.5, 0.2, length( fract( vMapUv ) - 0.5 ) )' : ''}; diffuseColor.rgb = min( diffuseColor.rgb * max( mix( vue.rgb, vec3( dot( vue.rgb, vec3( 0.3, 0.59, 0.11 ) ) ), ${(d.delave ?? 0).toFixed(4)} ), 0.0 ), 1.0 );`]);
     if (masque) {
       m.alphaMap = masque;
-      retouches.push(['#include <alphamap_fragment>', `diffuseColor.a *= ${d.inverse ? '1.0 - ' : ''}texture2D( alphaMap, vAlphaMapUv ).${d.canal};`]);
+      retouches.push(['#include <alphamap_fragment>', `diffuseColor.a *= ${d.inverse ? '1.0 - ' : ''}texture2D( alphaMap, vAlphaMapUv * ${fois} ).${d.canal};`]);
     }
-    if (retouches.length) {
-      m.onBeforeCompile = (s) => { for (const [a, b] of retouches) s.fragmentShader = s.fragmentShader.replace(a, b); if (loin) eloigner(s); };
-      const cle = (loin ? 'loin' : '') + retouches.map((r) => r[1]).join(); m.customProgramCacheKey = () => cle;
+    const mele = !loin && couleur && !d.motif && !d.gris && !d.iris && !d.cadre && (d.couches || d.monde) ? melanger(m, d, prendre, () => texturees.get(cle) === m) : null;
+    if (retouches.length || mele) {
+      m.onBeforeCompile = (s) => { for (const [a, b] of retouches) s.fragmentShader = s.fragmentShader.replace(a, b); mele?.poser(s); if (loin) eloigner(s); };
+      const cle = (loin ? 'loin' : '') + retouches.map((r) => r[1]).join() + (mele?.cle ?? ''); m.customProgramCacheKey = () => cle;
     }
     if (d.fond === 'masque' && d.opacite) m.alphaTest = Math.max(0.05, d.seuil);
-    if (d.fond === 'decal' || d.fond === 'transparent') m.opacity = d.opacite ? 1 : 0.5;
+    if (d.fond === 'decal' || d.fond === 'transparent') m.opacity = (d.opacite ? 1 : 0.5) * (d.force ?? 1);
     m.needsUpdate = true;
   })().catch((e) => { if (e.abandon) texturees.delete(cle); else console.warn(chemin, e.message); });
   prete?.(m.attente);
@@ -153,7 +219,7 @@ export function menage(utiles, place = 900e6) {
   let total = 0; for (const p of textures.values()) total += p.t?.poids || 0;
   if (total < place && texturees.size < 6000) return;
   for (const [k, m] of texturees) if (!utiles.has(m)) { m.dispose(); texturees.delete(k); }
-  const vues = new Set(); for (const m of texturees.values()) { vues.add(m.map); vues.add(m.alphaMap); }
+  const vues = new Set(); for (const m of texturees.values()) { vues.add(m.map); vues.add(m.alphaMap); for (const t of m.userData.images ?? []) vues.add(t); }
   for (const [k, p] of textures) { if (total < place * 0.6) break; if (p.t && !vues.has(p.t)) { total -= p.t.poids; p.t.dispose(); textures.delete(k); } }
 }
 export const compte = () => [texturees.size, textures.size];

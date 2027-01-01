@@ -169,40 +169,9 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
                 return;
             }
             var ecriture = q.HttpMethod == "POST";
-            switch (chemin[5..])
-            {
-                case "flux" when ecriture: Flux(Corps(q), s); break;
-                case "blender" when ecriture: Fin(s, 200, "application/json", Json(VersBlender(Corps(q)))); break;
-                case "avancement": Fin(s, 200, "application/json", Json(new { texte = _avance })); break;
-                case "retours": Fin(s, 200, "application/json", Json(Retours())); break;
-                case "retour": Fin(s, 200, "application/json", Retour(q.QueryString["nom"] ?? "")); break;
-                case "montrer" when ecriture: Fin(s, 200, "application/json", Json(Montrer(Corps(q)))); break;
-                case "etat": Fin(s, 200, "application/json", Json(Etat())); break;
-                case "lieux": Fin(s, 200, "application/json", Json(Lieux())); break;
-                case "recherche": Fin(s, 200, "application/json", Json(Recherche(q.QueryString["q"] ?? "", q.QueryString["genre"] ?? "", q.QueryString["poses"] == "1"))); break;
-                case "ou": Pret(); Fin(s, 200, "application/json", Json(Explorer().Ou(Chemin(q.QueryString["c"])))); break;
-                case "dossier": Fin(s, 200, "application/json", Json(q.QueryString["q"] is { Length: > 0 } cherche ? Explorer().Chercher(cherche) : Explorer().Dossier(q.QueryString["c"] ?? ""))); break;
-                case "fichier": Fin(s, 200, "application/json", Json(Explorer().Fichier(Fiche(q.QueryString["c"]), q.QueryString["ext"] ?? ""))); break;
-                case "image": Fin(s, 200, "image/png", Image(Chemin(q.QueryString["c"]))); break;
-                case "zone": Fin(s, 200, "application/json", Json(Lire(Corps(q)))); break;
-                case "monde": Fin(s, 200, "application/json", Monde()); break;
-                case "projets": Fin(s, 200, "application/json", Json(_projets.Liste().Select(p => new { nom = p.Nom, date = p.Date.ToString("yyyy-MM-dd HH:mm") }))); break;
-                case "marque": Fin(s, 200, "application/json", Json(new { marque = _projets.Marque(q.QueryString["nom"]) })); break;
-                case "projet" when ecriture: Fin(s, 200, "application/json", Json(_projets.Garder(Corps(q)))); break;
-                case "projet": Fin(s, 200, "application/json", Json(_projets.Lire(q.QueryString["nom"]))); break;
-                case "versions": Fin(s, 200, "application/json", Json(_projets.Versions(q.QueryString["nom"]))); break;
-                case "revenir" when ecriture: Fin(s, 200, "application/json", Json(_projets.Revenir(Corps(q)))); break;
-                case "figure": Fin(s, 200, "application/json", Json(Figure(q.QueryString["id"], q.QueryString["corps"], q.QueryString["tenue"]))); break;
-                case "kits": Fin(s, 200, "application/json", Json(Kits())); break;
-                case "kit" when ecriture: Fin(s, 200, "application/json", Json(GarderKit(Corps(q)))); break;
-                case "kit": Fin(s, 200, "application/json", File.ReadAllBytes(FichierKit(q.QueryString["nom"], true))); break;
-                case "kit-retirer" when ecriture: Fin(s, 200, "application/json", Json(RetirerKit(Corps(q)))); break;
-                case "envoi": Fin(s, 200, "application/json", Json(Envoi(q.QueryString["nom"]))); break;
-                case "reglages" when ecriture: Fin(s, 200, "application/json", Json(Regler(Corps(q)))); break;
-                case "distant" when ecriture: Fin(s, 200, "application/json", Json(EssayerDistant(Corps(q)))); break;
-                case "exporter" when ecriture: Fin(s, 200, "application/json", Json(Exporter(Corps(q)))); break;
-                default: Fin(s, 404, "application/json", Json(new { erreur = "Adresse inconnue." })); break;
-            }
+            if (chemin == "/api/flux" && ecriture) { Flux(Corps(q), s); return; }
+            if (Traiter(chemin[5..], q.QueryString, ecriture, () => Corps(q)) is not { } r) Fin(s, 404, "application/json", Json(new { erreur = "Adresse inconnue." }));
+            else Fin(s, 200, r.Type, r.Corps);
         }
         catch (Exception e)
         {
@@ -213,6 +182,64 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
             catch (Exception x) when (x is HttpListenerException or ObjectDisposedException or InvalidOperationException) { /* deja envoye */ }
         }
     }
+
+    /// <summary>Repond a une demande de la page, ou de l'application qui passe directement par ici. null : demande inconnue.</summary>
+    private (string Type, byte[] Corps)? Traiter(string quoi, System.Collections.Specialized.NameValueCollection q, bool ecriture, Func<JsonObject> corps)
+    {
+        switch (quoi)
+        {
+            case "blender" when ecriture: return ("application/json", Json(VersBlender(corps())));
+            case "avancement": return ("application/json", Json(new { texte = _avance }));
+            case "retours": return ("application/json", Json(Retours()));
+            case "retour": return ("application/json", Retour(q["nom"] ?? ""));
+            case "montrer" when ecriture: return ("application/json", Json(Montrer(corps())));
+            case "etat": return ("application/json", Json(Etat()));
+            case "lieux": return ("application/json", Json(Lieux()));
+            case "recherche": return ("application/json", Json(Recherche(q["q"] ?? "", q["genre"] ?? "", q["poses"] == "1")));
+            case "ou": return ("application/json", (Json(Explorer().Ou(Chemin(q["c"])))));
+            case "dossier": return ("application/json", Json(q["q"] is { Length: > 0 } cherche ? Explorer().Chercher(cherche) : Explorer().Dossier(q["c"] ?? "")));
+            case "fichier": return ("application/json", Json(Explorer().Fichier(Fiche(q["c"]), q["ext"] ?? "")));
+            case "image": return ("image/png", Image(Chemin(q["c"])));
+            case "zone": return ("application/json", Json(Lire(corps())));
+            case "monde": return ("application/json", Monde());
+            case "projets": return ("application/json", Json(_projets.Liste().Select(p => new { nom = p.Nom, date = p.Date.ToString("yyyy-MM-dd HH:mm") })));
+            case "marque": return ("application/json", Json(new { marque = _projets.Marque(q["nom"]) }));
+            case "projet" when ecriture: return ("application/json", Json(_projets.Garder(corps())));
+            case "projet": return ("application/json", Json(_projets.Lire(q["nom"])));
+            case "versions": return ("application/json", Json(_projets.Versions(q["nom"])));
+            case "revenir" when ecriture: return ("application/json", Json(_projets.Revenir(corps())));
+            case "figure": return ("application/json", Json(Figure(q["id"], q["corps"], q["tenue"])));
+            case "kits": return ("application/json", Json(Kits()));
+            case "kit" when ecriture: return ("application/json", Json(GarderKit(corps())));
+            case "kit": return ("application/json", File.ReadAllBytes(FichierKit(q["nom"], true)));
+            case "kit-retirer" when ecriture: return ("application/json", Json(RetirerKit(corps())));
+            case "envoi": return ("application/json", Json(Envoi(q["nom"])));
+            case "reglages" when ecriture: return ("application/json", Json(Regler(corps())));
+            case "distant" when ecriture: return ("application/json", Json(EssayerDistant(corps())));
+            case "exporter" when ecriture: return ("application/json", Json(Exporter(corps())));
+            default: return null;
+        }
+    }
+
+    /// <summary>L'application a deja ouvert le jeu : on travaille sur les memes lectures.</summary>
+    public static Serveur PourApplication(Reglages r, Jeu jeu, Repertoire rep)
+    {
+        var s = new Serveur(r, () => jeu) { _jeu = jeu, _rep = rep, _matieres = new Matieres(jeu), _modeles = new Modeles(jeu), _explorateur = new Explorateur(jeu, rep), _etape = "Pret" };
+        s._textures = new Textures(s._matieres);
+        Task.Run(() => { try { s._explorateur.Relever(); } catch (Exception e) { Serilog.Log.Warning(e, "Releve"); } });
+        return s;
+    }
+    /// <summary>Demande faite par l'application, sans passer par le reseau.</summary>
+    public JsonNode? Demander(string quoi, JsonObject? corps = null, params (string Cle, string Valeur)[] q)
+    {
+        var c = new System.Collections.Specialized.NameValueCollection(); foreach (var (k, v) in q) c[k] = v;
+        // Relu depuis son texte, comme s'il venait de la page : un nombre garde en memoire sous un autre type serait refuse.
+        try { return Traiter(quoi, c, corps is not null, () => JsonNode.Parse(corps!.ToJsonString())!.AsObject()) is { } r ? JsonNode.Parse(r.Corps) : throw new Probleme("Demande inconnue."); }
+        catch (AggregateException e) when (e.Flatten().InnerExceptions[0] is Probleme p) { throw p; }
+    }
+    public string Avance => _avance;
+    public Explorateur Fichiers => Explorer();
+    public Textures Textures => _textures!;
 
     private static void Fin(HttpListenerResponse s, int code, string type, byte[] corps)
     {
@@ -378,7 +405,9 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
 
     private static string Chemin(string? c) => c is not null && Regex.IsMatch(c, @"^/[^\\:*?""<>|]+\.[^/\\.]+$") && !c.Contains("..") ? c : throw new Probleme("Chemin inattendu.");
 
-    private object Decrire(Matiere m) => new { c = m.Chemin, couleur = m.Couleur, opacite = m.Opacite, canal = m.Canal, inverse = m.Inverse, teinte = m.Teinte, fond = m.Fond, seuil = m.Seuil, deux = m.DeuxFaces, gris = m.Gris, iris = m.Iris, motif = m.Motif };
+    private object Decrire(Matiere m) => new { c = m.Chemin, couleur = m.Couleur, opacite = m.Opacite, canal = m.Canal, inverse = m.Inverse, teinte = m.Teinte, fond = m.Fond, seuil = m.Seuil, deux = m.DeuxFaces, gris = m.Gris, iris = m.Iris, motif = m.Motif, echelle = m.Echelle == 1 ? null : (float?) m.Echelle, delave = m.Delave == 0 ? null : (float?) m.Delave, force = m.Force == 1 ? null : (float?) m.Force, cadre = m.Cadre, rond = m.Rond ? true : (bool?) null,
+        couches = m.Couches?.Select(c => new { couleur = c.Couleur, teinte = c.Teinte, delave = c.Delave, echelle = c.Echelle, monde = c.Monde, poids = c.Poids, fixe = c.Fixe, @base = c.Base, masque = c.Masque, haut = c.Haut, pente = c.Pente, decalage = c.Decalage, somme = c.Somme, coeur = c.Coeur, bord = c.Bord }),
+        masque = m.Masque == "" ? null : m.Masque, canalMasque = m.Masque == "" ? null : m.CanalMasque, echelleMasque = m.EchelleMasque == 1 ? null : (float?) m.EchelleMasque, monde = m.Monde == 0 ? null : (float?) m.Monde, serre = m.Monde == 0 && m.Couches?.Any(c => c.Monde > 0) != true ? null : (float?) m.Serre };
 
     /// <summary>
     /// Envoie en une seule reponse tout ce que la page demande, des que c'est pret. Demandes : "m0|modele" (detail 0 a 2), "u|sol ou courbe", "x|collisions", "t512|texture", "w512|texture en image".

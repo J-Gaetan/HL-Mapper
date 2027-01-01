@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
-import { $, el, api, avis, essayer, lire, retenir, deballer, nomDe, nombre, pluriel, O, versScene, versJeu, matrice, depuisMatrice, angles, quaternion } from './commun.js';
+import { $, el, api, avis, essayer, lire, retenir, deballer, lireHabits, ecrireHabits, materiauxDe, matiereDuMorceau, nomDe, nombre, pluriel, O, versScene, versJeu, matrice, depuisMatrice, angles, quaternion } from './commun.js';
 import * as M from './matieres.js';
 import { abandonner, annoncer, demander, enAttente, plusTard, quandActif } from './flux.js';
 import { creerMonde } from './monde.js';
@@ -75,11 +75,12 @@ function convertir(octets, cle, sol) {
   geo.setAttribute('position', new THREE.BufferAttribute(prendre(Float32Array, j.sommets * 3), 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(prendre(Int8Array, j.sommets * 4), 4, true));
   if (j.uv) geo.setAttribute('uv', new THREE.BufferAttribute(prendre(Float32Array, j.sommets * 2), 2));
+  if (j.peints) geo.setAttribute('peinture', new THREE.BufferAttribute(prendre(Uint8Array, j.sommets * 4), 4, true));
   geo.setIndex(new THREE.BufferAttribute(prendre(j.petits ? Uint16Array : Uint32Array, j.indices), 1));
   j.sections.forEach((s, i) => geo.addGroup(s.d, s.n, i));
   geo.boundingBox = new THREE.Box3(new THREE.Vector3(...j.boite[0]), new THREE.Vector3(...j.boite[1]));
   geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
-  return { geo, sections: j.sections, boite: geo.boundingBox, infos: j.infos, d: j.d, dn: j.dn, cle, sol };
+  return { geo, sections: j.sections, boite: geo.boundingBox, infos: j.infos, d: j.d, dn: j.dn, cle, sol, peint: !!j.peints };
 }
 /** Une couleur simple par materiau, pour l'affichage sans texture. Calculee seulement si on en a besoin. */
 function colorier(f) {
@@ -121,8 +122,8 @@ function habiller(im) {
   if (u.modele?.[0] === '~') { im.material = matiereDe(u.modele); return; }
   u.incomplet = false;
   im.material = u.sections.map((s) => {
-    const chemin = u.habits.get(s.i) ?? s.m, fond = M.descriptions.get(chemin)?.fond;
-    if (M.inconnu(chemin)) u.incomplet = true;
+    const chemin = matiereDuMorceau(u.f, s, u.habits), fond = M.decrite(chemin)?.fond;
+    if (M.inconnu(chemin)) { u.incomplet = true; annoncer([chemin.split('#')[0]]); }
     if (fond === 'rien') return M.vide;
     if (fond === 'decal') return voir.decals && r === 'textures' ? M.texturee(chemin) : M.vide;
     if (r === 'niveaux') return M.matiereNiveau(u.n);
@@ -147,7 +148,6 @@ function solDe(im) {
   return M.neutre;
 }
 M.quandDecrit(() => plusTard(() => { monde.completer(); for (const im of tousLots()) if (im.userData.incomplet) habiller(im); }));
-const lireHabits = (h) => new Map((h || '').split('|').filter(Boolean).map((x) => { const i = x.indexOf('='); return [+x.slice(0, i), x.slice(i + 1)]; }));
 function* tousLots() { for (const l of lots) yield* l.groupe.children; for (const p of poses.values()) if (p.im) yield p.im; }
 function montrer(im) { im.visible = voir.solides && !im.userData.petit && familleVisible(im.userData.g, im.userData.n); jumeler(im); }
 
@@ -267,7 +267,7 @@ async function lireZone(demande, aller) {
   try {
     const z = await api('zone', { ...demande, carte });
     if (gen !== generation) return;
-    annoncer(z.habits.flatMap((h) => [...lireHabits(h).values()]));
+    annoncer(z.habits.flatMap((h) => materiauxDe(lireHabits(h))));
     if (aller) {
       const h = z.objets.filter((o) => o.m >= 0 && o.g !== 'aides').map((o) => o.t[2]).sort((a, b) => a - b);
       O.set(demande.x, demande.y, h.length ? h[h.length >> 1] : z.uniques[0]?.t[2] ?? 0);
@@ -433,7 +433,7 @@ function reposer() {
     if (!p) continue;
     if (!p.elements.size) { if (p.im) { scene.remove(p.im); jeter(p.im); } poses.delete(k); continue; }
     attentes.push(forme(p.u.modele).then(async (f) => {
-      annoncer([...p.u.habits.values()]);
+      annoncer(materiauxDe(p.u.habits));
       if (poses.get(k) !== p || !p.elements.size) return;
       if (p.im) { scene.remove(p.im); jeter(p.im); }
       const liste = [...p.elements.values()], im = instancier(f, liste, { ...p.u, cles: liste.map((x) => x.id) });
@@ -836,7 +836,7 @@ function matieresDe(D, e) {
   }).catch(() => B.remove());
 }
 function habillerObjet(id, i, chemin) {
-  editer((f) => { const h = lireHabits(f.habits), d = lireHabits(f.habits0 ?? ''); if (chemin) h.set(i, chemin); else if (d.has(i)) h.set(i, d.get(i)); else h.delete(i); f.habits = [...h].sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}=${v}`).join('|'); });
+  editer((f) => { const h = lireHabits(f.habits), d = lireHabits(f.habits0 ?? ''); if (chemin) h.set(i, chemin); else if (d.has(i)) h.set(i, d.get(i)); else h.delete(i); f.habits = ecrireHabits(h); });
 }
 function choisirMatiere(e, i) {
   const q = el('input', { placeholder: 'Chercher une matière, ex. wood, stone, gold', ariaLabel: 'Chercher une matière' }), L = el('div', { className: 'liste cases haute' }), n = el('p', { className: 'petit' }); let jeton = 0;

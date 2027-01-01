@@ -8,7 +8,14 @@ using CUE4Parse_Conversion.Dto;
 
 namespace HLExtracteur;
 
-public sealed record Section(int Debut, int Nombre, string Matiere, string Nom);
+public sealed record Section(int Debut, int Nombre, string Matiere, string Nom)
+{
+    /// <summary>Certains materiaux servent a tous les modeles lointains du chateau : ils rangent cinquante images, et le rouge des sommets dit laquelle prendre. Ecrit "chemin@7".</summary>
+    public static bool Range(string matiere) => matiere.Contains("/Proxies/MI_MaskedProxies", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>La matiere a montrer quand l'objet en redit une : un materiau range garde le numero de l'image, connu du seul modele.</summary>
+    public static string Choisir(string matiere, string? habit) => habit is null ? matiere : matiere.IndexOf('@') is >= 0 and var a && Range(habit) ? habit + matiere[a..] : habit;
+}
 
 /// <summary>Geometrie prete a afficher : metres, axes glTF (X, Z, Y du jeu).</summary>
 public sealed class Forme
@@ -17,6 +24,8 @@ public sealed class Forme
     public float[] Normales = [];
     public float[] Tangentes = [];
     public List<float[]> Uv = [];
+    /// <summary>Peinture des sommets, quatre octets chacun : rouge, vert, bleu, alpha. Elle dit ou passent la mousse ou la seconde brique. Vide : tout blanc, comme le jeu.</summary>
+    public byte[] Couleurs = [];
     public uint[] Indices = [];
     public List<Section> Sections = [];
 
@@ -44,6 +53,11 @@ public sealed class Forme
             f.Uv[0][i * 2] = v.Uv.U; f.Uv[0][i * 2 + 1] = v.Uv.V;
             for (var c = 0; c < lod.ExtraUvs.Length; c++) { f.Uv[c + 1][i * 2] = lod.ExtraUvs[c][i].U; f.Uv[c + 1][i * 2 + 1] = lod.ExtraUvs[c][i].V; }
         }
+        if (lod.VertexColors is { Length: > 0 } peints && peints[0].Colors is { } teintes && teintes.Length >= n && Array.Exists(teintes, c => (c.R & c.G & c.B & c.A) != 255))
+        {
+            f.Couleurs = new byte[n * 4];
+            for (var i = 0; i < n; i++) { var c = teintes[i]; (f.Couleurs[i * 4], f.Couleurs[i * 4 + 1], f.Couleurs[i * 4 + 2], f.Couleurs[i * 4 + 3]) = (c.R, c.G, c.B, c.A); }
+        }
         // Le jeu tourne ses triangles dans l'autre sens, l'echange d'axes les remet a l'endroit.
         f.Indices = lod.Indices;
         foreach (var s in lod.Sections)
@@ -53,7 +67,22 @@ public sealed class Forme
             f.Sections.Add(new Section(s.FirstIndex, s.NumFaces * 3, m.Material is { IsNull: false } p ? Jeu.CheminAsset(p) : "", $"{Math.Max(0, s.MaterialIndex)}"));
         }
         if (f.Sections.Count == 0) throw new InvalidDataException("modele sans geometrie");
+        if (f.Couleurs.Length > 0) f.Ranger();
         return f;
+    }
+
+    /// <summary>Separe les morceaux d'un modele lointain selon l'image que le rouge de leurs sommets designe.</summary>
+    private void Ranger()
+    {
+        for (var i = 0; i < Sections.Count; i++)
+        {
+            var s = Sections[i]; if (!Section.Range(s.Matiere)) continue;
+            var par = new SortedDictionary<int, List<uint>>();
+            for (var t = s.Debut; t + 2 < s.Debut + s.Nombre; t += 3) { var n = (int) Couleurs[Indices[t] * 4]; if (!par.TryGetValue(n, out var l)) par[n] = l = []; l.Add(Indices[t]); l.Add(Indices[t + 1]); l.Add(Indices[t + 2]); }
+            var d = s.Debut; var neuves = new List<Section>(); if (par.Count > 1) Indices = [.. Indices];
+            foreach (var (n, l) in par) { l.CopyTo(Indices, d); neuves.Add(new Section(d, l.Count, $"{s.Matiere}@{n}", s.Nom)); d += l.Count; }
+            Sections.RemoveAt(i); Sections.InsertRange(i, neuves); i += neuves.Count - 1;
+        }
     }
 
     /// <summary>
@@ -73,8 +102,16 @@ public sealed class Forme
     public Forme Habiller(string habits)
     {
         foreach (var h in habits.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(h => h.Split('=', 2)))
-            Sections = [.. Sections.Select(s => s.Nom == h[0] ? s with { Matiere = h[1] } : s)];
+            Sections = [.. Sections.Select(s => s.Nom == h[0] ? s with { Matiere = Section.Choisir(s.Matiere, h[1]) } : s)];
         return this;
+    }
+
+    /// <summary>Couleur moyenne de la peinture, un chiffre de 0 a F pour rouge, vert, bleu et alpha.</summary>
+    public string Peinture()
+    {
+        if (Couleurs.Length == 0) return "FFFF";
+        var s = new long[4]; for (var i = 0; i < Couleurs.Length; i++) s[i & 3] += Couleurs[i];
+        return string.Concat(s.Select(v => ((int) Math.Round(v / 17.0 / Sommets)).ToString("X")));
     }
 
     private static void Unitaire(float[] t, int i, float x, float y, float z, float repli)
@@ -93,7 +130,7 @@ public sealed class Forme
     }
 
     /// <summary>
-    /// Format lu par la page : taille du JSON, JSON, puis positions (reels), normales (4 octets signes), UV (reels) et indices (16 bits si possible), chacun aligne sur 4 octets.
+    /// Format lu par la page : taille du JSON, JSON, puis positions (reels), normales (4 octets signes), UV (reels), peinture (4 octets, si le JSON le dit) et indices (16 bits si possible), chacun aligne sur 4 octets.
     /// d : niveau de detail contenu ici, sur dn niveaux qui existent.
     /// </summary>
     public byte[] Octets(object? infos = null, int d = 0, int dn = 1, float[][]? boite = null)
@@ -102,7 +139,7 @@ public sealed class Forme
         var petits = Sommets <= 65535;
         var json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
         {
-            sommets = Sommets, indices = Indices.Length, uv = Uv.Count > 0, infos, d, dn, petits, boite,
+            sommets = Sommets, indices = Indices.Length, uv = Uv.Count > 0, peints = Couleurs.Length > 0, infos, d, dn, petits, boite,
             sections = Sections.Select(s => new { d = s.Debut, n = s.Nombre, m = s.Matiere, i = int.TryParse(s.Nom, out var i) ? i : -1 }),
         });
         var vide = (4 - json.Length % 4) % 4;
@@ -118,6 +155,7 @@ public sealed class Forme
             e.Write((byte) 0);
         }
         if (Uv.Count > 0) e.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Uv[0].AsSpan()));
+        e.Write(Couleurs);
         if (petits) { foreach (var i in Indices) e.Write((ushort) i); if (Indices.Length % 2 == 1) e.Write((ushort) 0); }
         else e.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Indices.AsSpan()));
         e.Flush();

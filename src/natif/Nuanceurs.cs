@@ -9,7 +9,7 @@ public static class Nuanceurs
         struct Instance { vec4 p; vec4 q; vec4 e; };                                   // p.w : groupe, e.w : lot
         struct Groupe { vec4 boule; uint debut; uint total; uint carte; uint famille; }; // carte : bits 0-5 niveau de detail a employer, 6 visible, 7 hitbox, 8 dessiner le modele
         struct Commande { uint n; uint instances; uint premier; int base; uint debut; uint matiere; uint compteur; uint seau; };
-        struct Matiere { vec4 teinte; uvec4 i; vec4 motif[4]; };                       // teinte.a : seuil ; i : couche couleur, couche opacite, drapeaux, inutilise
+        struct Matiere { vec4 teinte; uvec4 i; vec4 motif[4]; };                       // teinte.a : seuil ; i : couche couleur, couche opacite, drapeaux, images posees par-dessus (combien, a partir d'ou)
         vec3 tourner(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
         """;
@@ -87,58 +87,107 @@ public static class Nuanceurs
 
     // Dernier mot d'un objet : son lot, puis deux drapeaux. 31 : plan d'eau qu'on ne perce pas. 30 : objet choisi, ou qu'on est en train de poser.
     /// <summary>choix : on ne dessine pas des couleurs mais le numero de chaque objet, pour savoir ce qui est sous la souris.</summary>
-    public static string Sommets(bool choix) => Commun + (choix ? "#define CHOIX\n" : "") + """
-        layout(location = 0) in vec3 p; layout(location = 1) in vec3 n; layout(location = 2) in vec2 uv;
+    public static string Sommets(bool choix, bool mele = false) => Commun + (choix ? "#define CHOIX\n" : "") + (mele ? "#define MELE\n" : "") + """
+        layout(location = 0) in vec3 p; layout(location = 1) in vec3 n; layout(location = 2) in vec2 uv; layout(location = 3) in vec4 peinture;
         layout(std430, binding = 0) readonly buffer B0 { Instance objet[]; };
         layout(std430, binding = 2) readonly buffer B2 { uint lot[]; };
         layout(std430, binding = 4) readonly buffer B4 { uint visible[]; };
         layout(std430, binding = 6) readonly buffer B6 { Commande commande[]; };
-        uniform mat4 vue; uniform vec3 oeil; uniform uint seau;
+        uniform mat4 vue; uniform vec3 oeil; uniform uint seau; uniform float coupe;
         layout(location = 0) out vec3 vPos; layout(location = 1) out vec3 vNormale; layout(location = 2) out vec2 vUv; layout(location = 3) flat out uint vMatiere; layout(location = 4) flat out uint vLoin;
         #ifdef CHOIX
         layout(location = 5) flat out uint vObjet; uniform int saute;
+        #else
+        layout(location = 6) flat out uint vTeinte;
+        #endif
+        #ifdef MELE
+        layout(location = 7) out vec4 vPeinture;
         #endif
         void main() {
             uint numero = visible[gl_BaseInstanceARB + gl_InstanceID]; Instance o = objet[numero];
             vPos = tourner(o.q, p * o.e.xyz) + (o.p.xyz - oeil);
             vNormale = tourner(o.q, n / max(abs(o.e.xyz), 1e-5) * sign(o.e.xyz + 1e-9)); vUv = uv;
             vMatiere = commande[seau + gl_DrawIDARB].matiere; uint cle = floatBitsToUint(o.e.w); vLoin = (lot[cle & 0x3fffffffu] & 2u) | (cle >> 31);
-            gl_Position = vue * vec4(vPos, 1.0);
+            gl_Position = vue * vec4(vPos, 1.0); gl_ClipDistance[0] = coupe - vPos.y - oeil.y;
             if (vLoin != 0u) gl_Position.z *= 0.9985; // la copie lointaine reste derriere le vrai decor
         #ifdef CHOIX
             vObjet = vLoin != 0u ? 0u : numero + 1u;
             if (saute != 0 && (cle & 0x40000000u) != 0u) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+        #else
+            vTeinte = lot[cle & 0x3fffffffu] >> 8;
+        #endif
+        #ifdef MELE
+            vPeinture = peinture;
         #endif
         }
         """;
 
     /// <summary>genre : 0 opaque, 1 decoupe, 2 marque posee, 3 transparent, 4 hitbox.</summary>
-    public static string Pixels(int genre, bool loin, bool choix = false) => Commun + $"#define GENRE {genre}\n{(loin ? "#define LOIN\n" : "")}{(choix ? "#define CHOIX\n" : "")}" + """
+    public static string Pixels(int genre, bool loin, bool choix = false, bool mele = false) => Commun + $"#define GENRE {genre}\n{(loin ? "#define LOIN\n" : "")}{(choix ? "#define CHOIX\n" : "")}{(mele ? "#define MELE\n" : "")}" + """
         layout(location = 0) in vec3 vPos; layout(location = 1) in vec3 vNormale; layout(location = 2) in vec2 vUv; layout(location = 3) flat in uint vMatiere; layout(location = 4) flat in uint vLoin;
         layout(std430, binding = 11) readonly buffer B11 { Matiere matiere[]; };
         layout(binding = 0) uniform sampler2DArray couleur; layout(binding = 1) uniform sampler2DArray opacite; layout(binding = 3) uniform sampler2D couverture;
+        uniform vec4 lampes[48]; uniform int nbLampes; uniform vec3 soleilVers;
         uniform vec3 oeil, soleil, ciel, brume; uniform vec2 porteeBrume; uniform int sansTexture;
         #ifdef CHOIX
         layout(location = 5) flat in uint vObjet; layout(location = 0) out uint numero;
         #else
-        layout(location = 0) out vec4 image;
+        layout(location = 0) out vec4 image; layout(location = 6) flat in uint vTeinte; uniform int parNiveau;
+        #endif
+        #ifdef MELE
+        layout(location = 7) in vec4 vPeinture;
+        struct Couche { vec4 poids; vec4 dose; vec4 regle; vec4 teinte; vec4 place; };
+        layout(std430, binding = 12) readonly buffer B12 { Couche couches[]; };
+        layout(binding = 5) uniform sampler2DArray deux; layout(binding = 6) uniform sampler2DArray trois;
+        vec3 gris(vec3 t, float k) { return max(mix(t, vec3(dot(t, vec3(0.3, 0.59, 0.11))), k), 0.0); }
+        // Image projetee selon la place dans le monde, par les trois faces a la fois. taille : metres couverts.
+        vec3 projeter(sampler2DArray t, float c, vec3 n, float taille, float serre, vec3 dx, vec3 dy) {
+            vec3 p = -(vPos + oeil) / taille, k = max(abs(n) - serre, 0.0), s = vec3(0.0); dx /= -taille; dy /= -taille; k /= max(k.x + k.y + k.z, 1e-4);
+            if (k.x > 0.004) s += k.x * textureGrad(t, vec3(p.zy, c), dx.zy, dy.zy).rgb;
+            if (k.z > 0.004) s += k.z * textureGrad(t, vec3(p.xy, c), dx.xy, dy.xy).rgb;
+            if (k.y > 0.004) s += k.y * textureGrad(t, vec3(p.xz, c), dx.xz, dy.xz).rgb;
+            return s;
+        }
         #endif
         void main() {
             Matiere M = matiere[vMatiere]; uint f = M.i.z; vec4 c = vec4(M.teinte.rgb, 1.0);
-            vec2 dx = dFdx(vUv), dy = dFdy(vUv);
+        #ifdef MELE
+            vec2 dx0 = dFdx(vUv), dy0 = dFdy(vUv); vec3 dxp = dFdx(vPos), dyp = dFdy(vPos);
+        #endif
+            vec2 uv = vUv * M.motif[1].a, dx = dFdx(uv), dy = dFdy(uv);
+            if ((f & 1024u) != 0u) { vec2 t = vec2(M.motif[0].b, M.motif[1].r); uv = M.motif[0].rg + clamp(fract(uv), 0.004, 0.996) * t; dx *= t; dy *= t; } // une case d'une planche d'images
         #ifdef LOIN
             if (vLoin == 2u && texelFetch(couverture, ivec2(floor((vPos.xz + oeil.xz) / 50.0)) + 512, 0).r > 0.5) discard; // le vrai decor est la
         #endif
             if ((f & 1u) != 0u) {
-                vec4 t = textureGrad(couleur, vec3(vUv, float(M.i.x)), dx, dy);
+                vec4 t = textureGrad(couleur, vec3(uv, float(M.i.x)), dx, dy);
+        #ifdef MELE
+                if (M.motif[0].r > 0.0) t.rgb = projeter(couleur, float(M.i.x), normalize(vNormale), M.motif[0].r, M.motif[0].g, dxp, dyp);
+        #endif
                 if ((f & 4u) != 0u) c.rgb = mix(mix(mix(M.motif[0].rgb, M.motif[1].rgb, t.r), M.motif[2].rgb, t.g), M.motif[3].rgb, t.b);
                 else if ((f & 8u) != 0u) c.rgb *= t.r * 2.0;
-                else if (sansTexture == 0) c.rgb *= t.rgb;
+                else if (sansTexture == 0) c.rgb = min(c.rgb * max(mix(t.rgb, vec3(dot(t.rgb, vec3(0.3, 0.59, 0.11))), M.motif[2].a), 0.0), 1.0); // delave, teinte et eclaircit comme le materiau du jeu
                 if ((f & 16u) != 0u) { float r = length(vUv - 0.5); c.rgb = mix(M.motif[0].rgb, c.rgb, smoothstep(0.13, 0.15, r)) * smoothstep(0.045, 0.06, r); }
                 if ((f & 32u) != 0u) c.a = t.a;
             }
-            if ((f & 2u) != 0u) c.a = textureGrad(opacite, vec3(vUv, float(M.i.y)), dx, dy)[(f >> 8) & 3u];
+            if ((f & 2u) != 0u) c.a = textureGrad(opacite, vec3(uv, float(M.i.y)), dx, dy)[(f >> 8) & 3u];
             if ((f & 64u) != 0u) c.a = 1.0 - c.a; // masque des arbres lointains : blanc autour
+            if ((f & 2048u) != 0u) c.a *= smoothstep(0.5, 0.2, length(fract(vUv) - 0.5));
+        #ifdef MELE
+            if (M.i.w != 0u && sansTexture == 0) { // mousse, salissure, seconde brique : memes regles que le jeu
+                vec3 N = normalize(vNormale); float e = M.motif[0].b, m = (f & 8192u) != 0u ? textureGrad(opacite, vec3(vUv * e, float(M.i.y)), dx0 * e, dy0 * e)[int(M.motif[0].a)] : 0.0;
+                uint debut = M.i.w & 0xffffffu, nb = M.i.w >> 24; float face = abs(dot(N, normalize(vPos)));
+                for (uint i = 0u; i < nb; i++) {
+                    Couche C = couches[debut + i]; float a = C.dose.y + C.dose.z * m + C.dose.w * clamp(C.regle.x * N.y + C.regle.y, 0.0, 1.0), g = C.dose.x + dot(C.poids, vPeinture), d = clamp(C.regle.z > 0.5 ? a + g : a * g, 0.0, 1.0);
+                    if (d < 0.004) continue;
+                    vec3 t; float q = C.place.x;
+                    if (i == 0u) t = C.place.y > 0.0 ? projeter(deux, C.regle.w, N, C.place.y, M.motif[0].g, dxp, dyp) : textureGrad(deux, vec3(vUv * q, C.regle.w), dx0 * q, dy0 * q).rgb;
+                    else t = C.place.y > 0.0 ? projeter(trois, C.regle.w, N, C.place.y, M.motif[0].g, dxp, dyp) : textureGrad(trois, vec3(vUv * q, C.regle.w), dx0 * q, dy0 * q).rgb;
+                    t = min(C.teinte.rgb * gris(t, C.teinte.a) * max(1.0 - C.place.z * face + C.place.w * pow(1.0 - face, 6.0), 0.0), 1.0);
+                    c.rgb = mix(c.rgb, t, d);
+                }
+            }
+        #endif
         #if GENRE == 1
             if (c.a < M.teinte.a) discard;
             c.a = 1.0;
@@ -149,12 +198,50 @@ public static class Nuanceurs
         #ifdef CHOIX
             numero = vObjet; if (GENRE >= 2 && GENRE < 4 && c.a < 0.12) discard;
         #else
+            if (parNiveau != 0 && vTeinte != 0u && GENRE < 4) { vec3 t = vec3(vTeinte & 255u, (vTeinte >> 8) & 255u, (vTeinte >> 16) & 255u) / 255.0; c.rgb = 0.12 + 0.7 * t * t; }
             vec3 n = normalize(vNormale); if (dot(n, vPos) > 0.0) n = -n;
-            vec3 lumiere = soleil * max(dot(n, normalize(vec3(60.0, 100.0, 35.0))), 0.0) + mix(vec3(0.205, 0.168, 0.120), vec3(0.807, 0.880, 0.913), n.y * 0.5 + 0.5) * ciel;
-            c.rgb *= lumiere * 0.31831;
+            vec3 lumiere = soleil * max(dot(n, soleilVers), 0.0) + mix(vec3(0.205, 0.168, 0.120), vec3(0.807, 0.880, 0.913), n.y * 0.5 + 0.5) * ciel;
+            for (int i = 0; i < nbLampes; i++) { // place et portee, couleur et cosinus du bord, direction et cosinus du coeur
+                vec3 v = lampes[i].xyz - vPos; float d = length(v), p = lampes[i].w; if (d >= p) continue;
+                v /= max(d, 0.001); float k = d / p, a = 1.0 - k * k * k * k; a *= a / max(pow(d, 1.6), 0.01);
+                if (lampes[16 + i].w > -1.0) a *= smoothstep(lampes[16 + i].w, lampes[32 + i].w, dot(-v, lampes[32 + i].xyz));
+                lumiere += lampes[16 + i].rgb * a * max(dot(n, v), 0.0);
+            }
+            if ((f & 128u) == 0u) c.rgb *= lumiere * 0.31831;
             c.rgb = mix(c.rgb, brume, clamp((length(vPos) - porteeBrume.x) / (porteeBrume.y - porteeBrume.x), 0.0, 1.0));
             image = c;
         #endif
+        }
+        """;
+
+    /// <summary>Traits (0 dans le decor, 1 devant tout), pastilles (2, 3) et lueurs (4), chacun en deux triangles tournes vers la camera.</summary>
+    public const string TraitsSommets = """
+        #version 450 core
+        struct Trait { vec4 a; vec4 b; vec4 c; };
+        layout(std430, binding = 0) readonly buffer B0 { Trait trait[]; };
+        uniform mat4 vue; uniform vec3 oeil; uniform vec2 ecran; uniform float echelle;
+        layout(location = 0) out vec2 uv; layout(location = 1) flat out vec4 couleur; layout(location = 2) flat out int genre;
+        void main() {
+            Trait t = trait[gl_VertexID / 6]; int k = gl_VertexID % 6; vec2 coin = vec2(k == 1 || k == 2 || k == 4 ? 1.0 : -1.0, k == 2 || k == 4 || k == 5 ? 1.0 : -1.0);
+            genre = int(t.b.w); couleur = t.c; uv = coin;
+            vec4 a = vue * vec4(t.a.xyz - oeil, 1.0);
+            if (genre < 2) {
+                vec4 b = vue * vec4(t.b.xyz - oeil, 1.0); const float pres = 0.05;
+                if (a.w < pres && b.w < pres) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
+                if (a.w < pres) a = mix(a, b, (pres - a.w) / (b.w - a.w)); else if (b.w < pres) b = mix(b, a, (pres - b.w) / (a.w - b.w));
+                vec2 d = (b.xy / b.w - a.xy / a.w) * ecran; d = length(d) > 1e-4 ? normalize(d) : vec2(1.0, 0.0);
+                vec4 p = coin.x < 0.0 ? a : b; p.xy += vec2(-d.y, d.x) * coin.y * t.a.w / ecran * p.w; gl_Position = p;
+            } else { float r = genre == 4 ? t.a.w * echelle / max(a.w, 0.05) : t.a.w; gl_Position = a + vec4(coin * r / ecran * a.w, 0.0, 0.0); }
+            if (genre == 1 || genre == 3) gl_Position.z = gl_Position.w * 0.9999; else gl_Position.z *= 1.002;
+        }
+        """;
+    public const string TraitsPixels = """
+        #version 450 core
+        layout(location = 0) in vec2 uv; layout(location = 1) flat in vec4 couleur; layout(location = 2) flat in int genre; layout(location = 0) out vec4 image;
+        void main() {
+            image = couleur; if (genre < 2) return;
+            float d = length(uv); if (d > 1.0) discard;
+            if (genre == 4) image.a *= (1.0 - d) * (1.0 - d * 0.5); else image.rgb *= d > 0.72 ? 0.25 : 1.0;
         }
         """;
 

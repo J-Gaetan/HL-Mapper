@@ -26,14 +26,14 @@ public sealed class Poignees
     public Geste Courant { get; private set; }
     public string Lecture { get; private set; } = "";
 
-    private Matrix4x4 _vue; private Vector3 _oeil; private Vector2 _ecran; private float _tan, _echelle; private Vector3 _droite, _haut, _devant;
+    private Matrix4x4 _vue; private Vector3 _oeil; private Vector2 _ecran, _coin; private float _tan, _echelle; private Vector3 _droite, _haut, _devant;
 
     private Vector2? Ecran(Vector3 p)
     {
         var v = Vector4.Transform(new Vector4(p - _oeil, 1), _vue);
-        return v.W < .02f ? null : new Vector2((v.X / v.W * .5f + .5f) * _ecran.X, (.5f - v.Y / v.W * .5f) * _ecran.Y);
+        return v.W < .02f ? null : _coin + new Vector2((v.X / v.W * .5f + .5f) * _ecran.X, (.5f - v.Y / v.W * .5f) * _ecran.Y);
     }
-    private Vector3 Rayon(Vector2 s) => Vector3.Normalize(_devant + _droite * ((2 * s.X / _ecran.X - 1) * _tan * _ecran.X / _ecran.Y) + _haut * ((1 - 2 * s.Y / _ecran.Y) * _tan));
+    private Vector3 Rayon(Vector2 s) { s -= _coin; return Vector3.Normalize(_devant + _droite * ((2 * s.X / _ecran.X - 1) * _tan * _ecran.X / _ecran.Y) + _haut * ((1 - 2 * s.Y / _ecran.Y) * _tan)); }
     private static float Distance(Vector2 p, Vector2 a, Vector2 b) { var d = b - a; var t = Math.Clamp(Vector2.Dot(p - a, d) / MathF.Max(1e-4f, d.LengthSquared()), 0, 1); return (p - a - d * t).Length(); }
 
     /// <summary>Ou la souris tombe sur la droite de cet axe, en metres depuis le pivot.</summary>
@@ -52,9 +52,9 @@ public sealed class Poignees
     private float Cran(float v, float pas) => Aimant ? MathF.Round(v / pas) * pas : v;
 
     /// <summary>Dessine les poignees et suit la souris. Rend ce qui vient de se passer : 0 rien, 1 le geste commence, 2 il continue, 3 il finit.</summary>
-    public int Montrer(ImDrawListPtr d, Vector3 pivot, Quaternion orientation, Matrix4x4 vue, Vector3 oeil, float lacet, float tangage, float fov, Vector2 ecran, float echelle, bool libre)
+    public int Montrer(ImDrawListPtr d, Vector3 pivot, Quaternion orientation, Matrix4x4 vue, Vector3 oeil, float lacet, float tangage, float fov, Vector2 ecran, Vector2 coin, float echelle, bool libre)
     {
-        (_vue, _oeil, _ecran, _echelle, _tan) = (vue, oeil, ecran, echelle, MathF.Tan(fov * MathF.PI / 360));
+        (_vue, _oeil, _ecran, _coin, _echelle, _tan) = (vue, oeil, ecran, coin, echelle, MathF.Tan(fov * MathF.PI / 360));
         var m = Matrix4x4.CreateRotationX(tangage) * Matrix4x4.CreateRotationY(lacet);
         (_droite, _haut, _devant) = (new(m.M11, m.M12, m.M13), new(m.M21, m.M22, m.M23), -new Vector3(m.M31, m.M32, m.M33));
         if (!Tenu) { _pivot = pivot; _axes = Local || Outil == Outil.Agrandir ? orientation : Quaternion.Identity; }

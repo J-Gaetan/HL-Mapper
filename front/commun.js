@@ -6,6 +6,16 @@ export const CLE = new URLSearchParams(location.search).get('cle') || '';
 export const lire = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 export const retenir = (k, v) => { try { localStorage.setItem(k, v); } catch { /* stockage indisponible */ } };
 export const nomDe = (chemin) => chemin.split('.').pop();
+/** Materiaux remplaces d'un objet : "0=/Game/...|*=#F0A8" donne 0 -> chemin, et * -> couleur dont l'objet a ete repeint. */
+export const lireHabits = (h) => new Map((h || '').split('|').filter(Boolean).map((x) => { const i = x.indexOf('='), k = x.slice(0, i); return [k === '*' ? k : +k, x.slice(i + 1)]; }));
+export const ecrireHabits = (h) => [...h].sort((a, b) => (a[0] === '*') - (b[0] === '*') || a[0] - b[0]).map(([k, v]) => `${k}=${v}`).join('|');
+/** Les materiaux d'une liste d'habits, sans les couleurs. */
+export const materiauxDe = (h) => [...h].filter(([k]) => k !== '*').map(([, v]) => v);
+/** Le materiau d'un morceau de modele. Une planche d'images garde le numero que seul le modele connait ; un objet repeint, ou un modele sans peinture, a sa propre version des melanges. */
+export function matiereDuMorceau(f, s, habits) {
+  const h = habits?.get(s.i), a = s.m.indexOf('@'), c = h === undefined ? s.m : a >= 0 && /\/Proxies\/MI_MaskedProxies/i.test(h) ? h + s.m.slice(a) : h;
+  return !c || c[0] === '~' || c.includes('@') ? c : c + (habits?.get('*') ?? (f?.peint ? '' : '#FFFF'));
+}
 export const nombre = (n) => n.toLocaleString('fr');
 export const pluriel = (n, mot) => `${nombre(n)} ${mot}${n > 1 ? (/eau$/.test(mot) ? 'x' : 's') : ''}`;
 

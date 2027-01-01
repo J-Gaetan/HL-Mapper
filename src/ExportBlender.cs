@@ -30,9 +30,9 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
             var forme = e.Propre ?? formes.GetValueOrDefault(e.Modele);
             if (forme is null) continue;
             int mesh;
-            if (e.Propre is not null) mesh = g.Mesh(forme, e.Nom, "", m => Materiau(g, m, images, f));
+            if (e.Propre is not null) mesh = g.Mesh(forme, e.Nom, Habiller(forme, ""), m => Materiau(g, m, images, f));
             else if (!meshes.TryGetValue(e.Modele + "|" + e.Habits, out mesh))
-                meshes[e.Modele + "|" + e.Habits] = mesh = g.Mesh(forme, Court(e.Modele), e.Habits, m => Materiau(g, m, images, f));
+                meshes[e.Modele + "|" + e.Habits] = mesh = g.Mesh(forme, Court(e.Modele), Habiller(forme, e.Habits), m => Materiau(g, m, images, f));
             g.Noeud(mesh, e.Nom, e.Niveau, e.T, origine, e.Extras);
             if (!f.Collisions || e.Modele == "" || e.Extras["hl_libre"]?.GetValue<bool>() == true) continue;
             if (!collisions.TryGetValue(e.Modele, out var col)) collisions[e.Modele] = col = Collision(g, e.Modele);
@@ -57,7 +57,7 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
             var g = new Glb();
             var extras = new JsonObject { ["hl_mesh"] = e.Modele };
             if (e.Habits != "") extras["hl_habits"] = e.Habits;
-            g.Noeud(g.Mesh(forme, Court(e.Modele), e.Habits, m => Materiau(g, m, images, f)), Court(e.Modele), "Modele", [0, 0, 0, 0, 0, 0, 1, 1, 1, 1], [0, 0, 0], extras);
+            g.Noeud(g.Mesh(forme, Court(e.Modele), Habiller(forme, e.Habits), m => Materiau(g, m, images, f)), Court(e.Modele), "Modele", [0, 0, 0, 0, 0, 0, 1, 1, 1, 1], [0, 0, 0], extras);
             if (f.Collisions && Collision(g, e.Modele) is >= 0 and var c) g.Noeud(c, "COL_" + Court(e.Modele), "Collisions", [0, 0, 0, 0, 0, 0, 1, 1, 1, 1], [0, 0, 0], new JsonObject { ["hl_info"] = "collision" });
             var nom = Court(e.Modele);
             for (var k = 2; !noms.Add(nom); k++) nom = $"{Court(e.Modele)}_{k}";
@@ -74,7 +74,7 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
         try
         {
             if (jeu.Objet(modele) is not UStaticMesh mesh || Collisions.De(mesh).Forme is not { } forme) return -1;
-            return g.Mesh(forme, "COL_" + Court(modele), "", _ => g.Materiau("Collision", () => new JsonObject
+            return g.Mesh(forme, "COL_" + Court(modele), forme.Sections.Select(_ => ""), _ => g.Materiau("Collision", () => new JsonObject
             {
                 ["name"] = "Collision", ["alphaMode"] = "BLEND", ["doubleSided"] = true,
                 ["pbrMetallicRoughness"] = new JsonObject { ["baseColorFactor"] = new JsonArray(.9, .25, .1, .35), ["metallicFactor"] = 0 },
@@ -109,9 +109,9 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
     {
         var sortie = new ConcurrentDictionary<string, (byte[], string)>();
         if (f.Textures <= 0) return sortie;
-        var chemins = elements.SelectMany(e => Glb.Habiller(e.Propre ?? formes[e.Modele], e.Habits)).Where(m => m != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var chemins = elements.SelectMany(e => Habiller(e.Propre ?? formes[e.Modele], e.Habits)).Where(m => m != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var travaux = new Dictionary<string, Func<(byte[], string)>>();
-        foreach (var m in chemins.Select(matieres.Lire))
+        foreach (var m in chemins.Select(c => Melanges.Aplatir(matieres.Lire(c))))
         {
             if (m.Couleur != "") travaux[m.CleImage] = () => textures.Couleur(m, f.Textures);
             if (!f.Relief) continue;
@@ -128,17 +128,25 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
         return sortie;
     }
 
+    /// <summary>La matiere de chaque morceau. Blender n'a qu'une image par matiere : un melange prend celle que la peinture du modele fait voir le plus.</summary>
+    private IEnumerable<string> Habiller(Forme f, string habits)
+    {
+        var h = habits.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('=', 2)).ToDictionary(x => x[0], x => x[1]); var code = h.GetValueOrDefault("*") ?? "#" + f.Peinture();
+        return f.Sections.Select(s => Section.Choisir(s.Matiere, h.GetValueOrDefault(s.Nom)) is var m && m != "" && matieres.Lire(m).Couches is not null ? m + code : m).ToList();
+    }
+
     private int Materiau(Glb g, string chemin, IReadOnlyDictionary<string, (byte[] Octets, string Type)> images, Finition f) => g.Materiau(chemin, () =>
     {
         if (chemin == "") return new JsonObject { ["name"] = "Sans materiau", ["pbrMetallicRoughness"] = new JsonObject { ["baseColorFactor"] = new JsonArray(.55, .52, .42, 1), ["metallicFactor"] = 0 } };
-        var m = matieres.Lire(chemin);
+        var m = Melanges.Aplatir(matieres.Lire(chemin)); var nu = chemin.Split('#', '@')[0];
         JsonObject? T(string cle) => images.TryGetValue(cle, out var i) ? new JsonObject { ["index"] = g.Texture(cle, i.Octets, i.Type, Court(cle.Split('|')[1])) } : null;
-        var teinte = m.Teinte ?? [1, 1, 1];
+        var teinte = m.Peinte ? [1, 1, 1] : m.Teinte ?? [1, 1, 1];
         var couleur = T(m.CleImage);
+        if (couleur is not null && m.Echelle != 1) { couleur["extensions"] = new JsonObject { ["KHR_texture_transform"] = new JsonObject { ["scale"] = new JsonArray(m.Echelle, m.Echelle) } }; g.Repete = true; }
         if (couleur is null && m.Teinte is null) teinte = [.6f, .58f, .54f];
-        var pbr = new JsonObject { ["baseColorFactor"] = new JsonArray(teinte[0], teinte[1], teinte[2], 1), ["metallicFactor"] = 0, ["roughnessFactor"] = 1 };
+        var pbr = new JsonObject { ["baseColorFactor"] = new JsonArray(teinte[0], teinte[1], teinte[2], Math.Min(1, m.Force)), ["metallicFactor"] = 0, ["roughnessFactor"] = 1 };
         if (couleur is not null) pbr["baseColorTexture"] = couleur;
-        var o = new JsonObject { ["name"] = Court(chemin), ["pbrMetallicRoughness"] = pbr, ["doubleSided"] = m.DeuxFaces, ["extras"] = new JsonObject { ["hl_materiau"] = chemin } };
+        var o = new JsonObject { ["name"] = Court(nu), ["pbrMetallicRoughness"] = pbr, ["doubleSided"] = m.DeuxFaces, ["extras"] = new JsonObject { ["hl_materiau"] = nu } };
         if (T("s|" + m.Mro) is { } surface)
         {
             pbr["metallicRoughnessTexture"] = surface; pbr["metallicFactor"] = 1;
@@ -160,6 +168,7 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
         private long _taille;
 
         public int Noeuds => _noeuds.Count;
+        public bool Repete; // au moins une image se repete plus que son depliage
 
         private int Vue(ReadOnlySpan<byte> octets, int cible = 0)
         {
@@ -178,13 +187,7 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
             return _acces.Count - 1;
         }
 
-        public static IEnumerable<string> Habiller(Forme f, string habits)
-        {
-            var remplaces = habits.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(h => h.Split('=', 2)).ToDictionary(h => h[0], h => h[1]);
-            return f.Sections.Select(s => remplaces.GetValueOrDefault(s.Nom, s.Matiere));
-        }
-
-        public int Mesh(Forme f, string nom, string habits, Func<string, int> materiau)
+        public int Mesh(Forme f, string nom, IEnumerable<string> matieres, Func<string, int> materiau)
         {
             var attributs = new JsonObject();
             var positions = Acces(Vue(MemoryMarshal.AsBytes(f.Positions.AsSpan()), 34962), 0, 5126, f.Sommets, "VEC3");
@@ -197,7 +200,7 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
             for (var c = 0; c < f.Uv.Count; c++) attributs[$"TEXCOORD_{c}"] = Acces(Vue(MemoryMarshal.AsBytes(f.Uv[c].AsSpan()), 34962), 0, 5126, f.Sommets, "VEC2");
             var indices = Vue(MemoryMarshal.AsBytes(f.Indices.AsSpan()), 34963);
             var morceaux = new JsonArray();
-            foreach (var (s, m) in f.Sections.Zip(Habiller(f, habits)))
+            foreach (var (s, m) in f.Sections.Zip(matieres))
                 morceaux.Add(new JsonObject { ["attributes"] = attributs.DeepClone(), ["indices"] = Acces(indices, s.Debut * 4, 5125, s.Nombre, "SCALAR"), ["material"] = materiau(m) });
             _meshes.Add(new JsonObject { ["name"] = nom, ["primitives"] = morceaux });
             return _meshes.Count - 1;
@@ -246,6 +249,7 @@ public sealed class ExportBlender(Jeu jeu, Matieres matieres, Textures textures,
                 ["buffers"] = new JsonArray(new JsonObject { ["byteLength"] = _taille }),
             };
             if (infos.Count > 0) racine["extras"] = infos;
+            if (Repete) racine["extensionsUsed"] = new JsonArray("KHR_texture_transform");
             if (_images.Count > 0) { racine["images"] = _images; racine["textures"] = _textures; }
             var json = System.Text.Encoding.UTF8.GetBytes(racine.ToJsonString());
             var vide = (4 - json.Length % 4) % 4;

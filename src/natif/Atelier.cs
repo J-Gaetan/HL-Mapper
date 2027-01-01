@@ -24,7 +24,16 @@ public sealed class Element
     /// <summary>Ce que le projet dit d'autre : personnage, lumiere, porte, reglages de jeu. Garde tel quel.</summary>
     public JsonObject? Brut;
 
-    public bool Vivant => Brut?["vif"] is JsonObject;
+    public JsonObject? Vif { get => Brut?["vif"] as JsonObject; set { Brut ??= []; if (value is null) Brut.Remove("vif"); else Brut["vif"] = value; } }
+    public JsonObject? Porte { get => Brut?["porte"] as JsonObject; set => Poser("porte", value); }
+    public JsonObject? Verrou { get => Brut?["verrou"] as JsonObject; set => Poser("verrou", value); }
+    public JsonObject? Plus { get => Brut?["plus"] as JsonObject; set => Poser("plus", value); }
+    public bool Partiel => Brut?["partiel"] is JsonValue v && v.TryGetValue<bool>(out var x) && x;
+    private void Poser(string k, JsonNode? v) { Brut ??= []; if (v is null) Brut.Remove(k); else Brut[k] = v; }
+    public void Noter(string k, bool oui) => Poser(k, oui ? JsonValue.Create(true) : null);
+    public bool Vivant => Vif is not null;
+    /// <summary>Ce qui vaut pour toute une scene : collision, matiere, nom, reglages de jeu.</summary>
+    public void PrendreReglages(Element e) { (Collision, Habits, Couche, Nom) = (e.Collision, e.Habits, e.Couche, e.Nom); foreach (var k in new[] { "partiel", "porte", "verrou", "plus" }) Poser(k, e.Brut?[k]?.DeepClone()); }
     public bool Mobile => Modele != "" || Pieces is { Count: > 0 } || Vivant;
 
     public Element Copie() => new()
@@ -39,7 +48,7 @@ public sealed class Element
         foreach (var p in Pieces ?? []) yield return (p.T, p.Modele, p.Habits, p.G);
     }
 
-    private static bool Bouge(double[] a, double[]? b) { if (b is null) return true; for (var i = 0; i < 10; i++) if (Math.Abs(a[i] - b[i]) > (i < 3 ? .05 : 1e-5)) return true; return false; }
+    public static bool Bouge(double[] a, double[]? b) { if (b is null) return true; for (var i = 0; i < 10; i++) if (Math.Abs(a[i] - b[i]) > (i < 3 ? .05 : 1e-5)) return true; return false; }
     /// <summary>Un objet du jeu revenu a son etat d'origine n'a plus sa place dans le projet.</summary>
     public bool Change => Cle is null || Masque || Habits0 is not null && Habits != Habits0 || !Collision || Bouge(T, T0) || Pieces?.Any(p => p.T0 is not null && Bouge(p.T, p.T0)) == true || Brut?["partiel"] is not null || Brut?["verrou"] is not null;
 
@@ -145,7 +154,7 @@ public static class Angles
 }
 
 /// <summary>La carte de l'utilisateur dans l'application : ce qui est change, ce qui est choisi, et de quoi revenir en arriere.</summary>
-public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur moteur, Projets projets)
+public sealed partial class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur moteur, Projets projets)
 {
     public const string Brouillon = "brouillon";
     private sealed class Place { public Groupe Groupe = null!; public int Ou; public Instance I; }
@@ -157,7 +166,11 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
 
     public List<string> Choix { get; private set; } = [];
     private HashSet<string> _choisis = [];
-    private readonly List<List<(string Id, Element? Avant, Element? Apres)>> _passe = [], _futur = [];
+    private sealed class Pas { public List<(string Id, Element? Avant, Element? Apres)>? L; public Photo? A, B; } // un changement hors scene, ou l'avant et l'apres d'une ligne de temps
+    private readonly List<Pas> _passe = [], _futur = [];
+    private void Historique(Pas p) { _passe.Add(p); if (_passe.Count > 200) _passe.RemoveAt(0); _futur.Clear(); }
+    private void OublierHistorique() { _passe.Clear(); _futur.Clear(); }
+    private void ADeposer() => _aGarder = Environment.TickCount64 + 1200;
     public bool PeutAnnuler => _passe.Count > 0; public bool PeutRefaire => _futur.Count > 0;
     public IReadOnlyCollection<Element> Modifs => _modifs.Values;
     public int Version { get; private set; } // change a chaque modification, pour rafraichir les listes
@@ -256,6 +269,14 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
         foreach (var (t, _, _, _) in e.Morceaux()) { if (k >= l.Count) break; var p = l[k++]; var i = Chargeur.Instancier(t); (i.Groupe, i.Lot) = (p.I.Groupe, p.I.Lot); p.I = i; moteur.Retoucher(p.Ou, i); }
     }
 
+    /// <summary>Place les morceaux d'un objet sans toucher a sa fiche, pour un apercu. -1 : l'objet lui-meme, puis ses pieces.</summary>
+    private void PlacerMorceaux(string id, Func<int, double[]> f)
+    {
+        if (!_places.TryGetValue(id, out var l) || _modifs.GetValueOrDefault(id) is not { } e) return;
+        var n = e.Modele != "" ? -1 : 0;
+        foreach (var p in l) { var i = Chargeur.Instancier(f(n++)); (i.Groupe, i.Lot) = (p.I.Groupe, p.I.Lot); p.I = i; moteur.Retoucher(p.Ou, i); }
+    }
+
     /// <summary>Dit au chargeur ce qu'il doit garder en memoire.</summary>
     private void Annoncer()
     {
@@ -286,16 +307,16 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
     /// <summary>Refait le contour : apres un choix, un deplacement, ou l'arrivee d'un modele.</summary>
     public void Souligner() => moteur.Souligner(Choix.Take(6000).Select(Fiche).Where(e => e is { Masque: false }).SelectMany(e => e!.Morceaux()).Select(m => (chargeur.Charger(m.Modele), Chargeur.Instancier(m.T))).ToList());
 
-    public (Vector3 Bas, Vector3 Haut)? Boite(IEnumerable<string> ids)
+    public (Vector3 Bas, Vector3 Haut)? Boite(IEnumerable<string> ids, bool exact = false)
     {
         var (bas, haut) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
-        foreach (var id in ids) if (Fiche(id) is { } e) Boite(e, ref bas, ref haut);
+        foreach (var id in ids) if (Fiche(id) is { } e) Boite(e, ref bas, ref haut, exact);
         return bas.X > haut.X ? null : (bas, haut);
     }
-    private void Boite(Element e, ref Vector3 bas, ref Vector3 haut)
+    private void Boite(Element e, ref Vector3 bas, ref Vector3 haut, bool exact = false)
     {
         var vu = false;
-        foreach (var (t, modele, _, _) in e.Morceaux()) if (chargeur.Volume(modele, Chargeur.Instancier(t)) is { } v) { bas = Vector3.Min(bas, v.Centre - v.Demi); haut = Vector3.Max(haut, v.Centre + v.Demi); vu = true; }
+        foreach (var (t, modele, _, _) in e.Morceaux()) if (chargeur.Volume(modele, Chargeur.Instancier(t), exact) is { } v) { bas = Vector3.Min(bas, v.Centre - v.Demi); haut = Vector3.Max(haut, v.Centre + v.Demi); vu = true; }
         if (!vu) { var p = Chargeur.Instancier(e.T).P; bas = Vector3.Min(bas, p); haut = Vector3.Max(haut, p); }
     }
 
@@ -305,7 +326,7 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
         if (Fiche(id) is not { } e || portee == "objet") return [id];
         if (e.N == "") return [id];
         var lieu = Repertoire.Lieu(e.N);
-        var chemins = portee == "niveau" ? [e.N] : rep.Niveaux.Keys.Where(c => Repertoire.Lieu(c) == lieu && !Repertoire.EstSpecial(c) && Repertoire.Role(c) != "saisons" && rep.Placer(c).Carte == "Overland" && !rep.EstGrotte(c)).ToList();
+        var chemins = portee == "niveau" ? [e.N] : rep.Niveaux.Keys.Where(c => Repertoire.Lieu(c) == lieu && !Repertoire.EstSpecial(c) && Repertoire.Role(c) != "saisons" && rep.Placer(c).Carte == chargeur.Carte).ToList();
         var tous = new List<Element>();
         foreach (var c in chemins) foreach (var f in Natifs(c).Values.Where(f => f.Mobile && f.G != "aides")) { _niveauDe[f.Id] = c; if (!_modifs.ContainsKey(f.Id)) tous.Add(f); }
         tous.AddRange(_modifs.Values.Where(f => !f.Masque && chemins.Contains(f.N, StringComparer.OrdinalIgnoreCase)));
@@ -344,24 +365,29 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
 
     private void Modifier(List<(string Id, Element? Apres)> l)
     {
-        var pas = l.Select(x => (x.Id, _modifs.GetValueOrDefault(x.Id)?.Copie(), x.Apres?.Copie())).ToList();
+        Arreter(); Animer(null);
+        var pas = l.Select(x => (x.Id, _modifs.GetValueOrDefault(x.Id)?.Copie())).ToList();
         foreach (var (id, apres) in l) { if (apres is null) _modifs.Remove(id); else _modifs[id] = apres; Synchroniser(id); }
         Noter(pas);
     }
-    private void Noter(List<(string, Element?, Element?)> pas)
+    private void Noter(List<(string Id, Element? Avant)> l)
     {
-        _passe.Add(pas); if (_passe.Count > 200) _passe.RemoveAt(0);
-        _futur.Clear();
-        foreach (var (id, _, _) in pas) _touches.Add(id);
+        var ids = l.Select(x => x.Id).ToList(); var photo = Courant is null ? null : Photographier(ids); // dans une scene, on retient aussi sa ligne de temps
+        Inscrire(ids);
+        Historique(photo is not null ? new Pas { A = photo, B = Photographier(ids) } : new Pas { L = [.. l.Select(x => (x.Id, x.Avant, _modifs.GetValueOrDefault(x.Id)?.Copie()))] });
         Change();
     }
-    private void Change() { Souligner(); Annoncer(); Version++; _aGarder = Environment.TickCount64 + 1200; }
+    private void Change() { Souligner(); Annoncer(); Version++; ADeposer(); }
 
-    private void Rejouer(List<List<(string Id, Element? Avant, Element? Apres)>> de, List<List<(string, Element?, Element?)>> vers, bool avant)
+    private void Rejouer(List<Pas> de, List<Pas> vers, bool avant)
     {
         if (de.Count == 0) return;
+        Animer(null);
         var pas = de[^1]; de.RemoveAt(de.Count - 1); vers.Add(pas);
-        foreach (var (id, a, b) in pas) { var e = avant ? a : b; if (e is null) _modifs.Remove(id); else _modifs[id] = e.Copie(); Synchroniser(id); _touches.Add(id); }
+        if (pas.L is null) { Remettre((avant ? pas.A : pas.B)!); Change(); return; }
+        if (Courant is not null) MontrerScene(null, null); // fait hors de toute scene : on en sort
+        foreach (var (id, a, b) in pas.L) { var e = avant ? a : b; if (e is null) _modifs.Remove(id); else _modifs[id] = e.Copie(); Synchroniser(id); }
+        Inscrire([.. pas.L.Select(x => x.Id)]);
         Choisir(Choix.Where(id => Fiche(id) is { Masque: false }).ToList());
         Change();
     }
@@ -372,6 +398,7 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
     private List<(string Id, Element? Avant, Element Depart)>? _geste;
     public void CommencerGeste(bool copie)
     {
+        Arreter(); Animer(null);
         if (copie) Ajouter([.. Choix.Select(Fiche).Where(e => e is { Mobile: true }).Select(e => e!.Copie())]);
         _geste = [];
         foreach (var id in Choix)
@@ -403,9 +430,8 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
         if (_geste is not { } l) return;
         _geste = null;
         if (!garde) { foreach (var (id, avant, _) in l) { if (avant is null) _modifs.Remove(id); else _modifs[id] = avant; Synchroniser(id); } Souligner(); Annoncer(); return; }
-        var pas = l.Select(x => (x.Id, x.Avant, (Element?) _modifs.GetValueOrDefault(x.Id)?.Copie())).ToList();
         foreach (var (id, _, _) in l) Synchroniser(id);
-        Noter(pas);
+        Noter([.. l.Select(x => (x.Id, x.Avant))]);
     }
     public bool EnGeste => _geste is not null;
 
@@ -421,6 +447,7 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
             var x = e.Copie(); x.Id = Neuf(); (x.Cle, x.T0, x.Masque, x.Habits0) = (null, null, false, null);
             foreach (var p in x.Pieces ?? []) p.T0 = null;
             foreach (var k in new[] { "partiel", "verrou", "habits0" }) x.Brut?.Remove(k);
+            if (x.Brut is { } brut) brut["id"] = x.Id;
             cree.Add((x.Id, x));
         }
         Modifier(cree);
@@ -445,6 +472,82 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
         static Element Masquer(Element e) { var x = e.Copie(); x.Masque = true; return x; }
     }
     public void Restaurer(IEnumerable<string> ids) { var l = ids.Where(_modifs.ContainsKey).Select(id => (id, (Element?) null)).ToList(); foreach (var (id, _) in l) if (_modifs[id].Cle is not null) _niveauDe[id] = _modifs[id].N; if (l.Count > 0) Modifier(l); Choisir(Choix.Where(id => Fiche(id) is { Masque: false }).ToList()); }
+
+    /// <summary>Retient a quel niveau appartient un objet du jeu qu'on n'a pas encore regarde.</summary>
+    public void Connaitre(string cle, string niveau) { lock (_niveauDe) _niveauDe[cle] = niveau; }
+    public void Viser(string cle, string niveau) { if (cle == "") return; if (niveau != "") Connaitre(cle, niveau); if (Fiche(cle) is { Masque: false }) Choisir([cle]); }
+    public void Masquer(IEnumerable<string> ids) => Modifier([.. ids.Select(Fiche).Where(e => e is not null).Select(e => { var x = e!.Copie(); x.Masque = true; return (x.Id, (Element?) x); })]);
+    public void ChoisirNiveaux(IEnumerable<string> chemins) => Choisir(Dans(chemins).Select(e => e.Id));
+    private List<Element> Dans(IEnumerable<string> chemins)
+    {
+        var l = new List<Element>(); var s = chemins.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in s) foreach (var f in Natifs(c).Values.Where(f => f.Mobile && f.G != "aides")) { _niveauDe[f.Id] = c; if (!_modifs.ContainsKey(f.Id)) l.Add(f); } l.AddRange(_modifs.Values.Where(f => !f.Masque && s.Contains(f.N))); return l;
+    }
+    public string? Carte => _reste.S("carte") is { Length: > 0 } c ? c : null;
+
+    /// <summary>Volumes de collision caches du jeu, dans l'emprise de la selection et les memes niveaux.</summary>
+    public List<string> AidesAutour(List<string> ids)
+    {
+        var (bas, haut) = (new Vector3(float.MaxValue), new Vector3(float.MinValue)); var niveaux = new HashSet<string>();
+        foreach (var id in ids) if (Fiche(id) is { } e && (e.Cle is not null)) { var p = Chargeur.Instancier(e.T0 ?? e.T).P; bas = Vector3.Min(bas, p); haut = Vector3.Max(haut, p); niveaux.Add(e.N); }
+        if (niveaux.Count is 0 or > 40) return []; (bas, haut) = (bas - new Vector3(.5f), haut + new Vector3(.5f)); var l = new List<string>();
+        foreach (var n in niveaux) foreach (var e in Natifs(n).Values) if (e.G == "aides" && e.Modele != "" && !_modifs.ContainsKey(e.Id) && Chargeur.Instancier(e.T).P is var p && p.X >= bas.X && p.Y >= bas.Y && p.Z >= bas.Z && p.X <= haut.X && p.Y <= haut.Y && p.Z <= haut.Z) { _niveauDe[e.Id] = n; l.Add(e.Id); }
+        return l;
+    }
+
+    /// <summary>Masque l'ancien, pose le nouveau au meme pied et dans le meme sens.</summary>
+    public int RemplacerPar(List<string> ids, string modele, (Vector3 Bas, Vector3 Haut) boite)
+    {
+        var l = ids.Select(Fiche).Where(e => e is { Masque: false, Vivant: false }).Select(e => e!).ToList(); var cree = new List<(string, Element?)>(); var centre = (boite.Bas + boite.Haut) / 2; centre.Y = boite.Bas.Y;
+        foreach (var e in l)
+        {
+            var yaw = Angles.De(e.T).Yaw; var q = Angles.Vers(0, yaw, 0); var iq = new Quaternion((float) q[0], (float) q[2], (float) q[1], (float) -q[3]); var pied = Boite([e.Id], true) is { } b ? new Vector3((b.Bas.X + b.Haut.X) / 2, b.Bas.Y, (b.Bas.Z + b.Haut.Z) / 2) : Chargeur.Instancier(e.T).P; var p = pied - Vector3.Transform(centre, iq);
+            var x = new Element { Id = Neuf(), Modele = modele, Classe = "Ajout", Nom = NomDe(modele), N = e.N, T = [p.X * 100.0, p.Z * 100.0, p.Y * 100.0, q[0], q[1], q[2], q[3], 1, 1, 1], Collision = e.Collision, Couche = e.Couche }; cree.Add((x.Id, x));
+        }
+        Modifier([.. l.Select(e => { if (e.Cle is null) return (e.Id, (Element?) null); var x = e.Copie(); x.Masque = true; return (e.Id, x); }), .. cree]); Choisir(cree.Select(c => c.Item1)); return l.Count;
+    }
+
+    /// <summary>Des objets ranges autour de leur pied, pour les reposer ailleurs.</summary>
+    public JsonArray PourKit(List<string> ids, Vector3 pied) => new([.. ids.Select(Fiche).Where(e => e is not null).Select(e =>
+    {
+        var x = e!.Copie(); (Geste.De(Vector3.Zero) with { Deplace = -pied }).Sur(x, e); double[] T(double[] t) { for (var i = 0; i < 3; i++) t[i] = Champs.Fixe(t[i], 3); return t; }
+        var o = new JsonObject { ["modele"] = x.Modele, ["habits"] = x.Habits, ["classe"] = x.Classe.StartsWith("BP_") ? x.Classe : "Ajout", ["nom"] = x.Nom, ["g"] = x.G == "vivants" ? x.G : "objets", ["t"] = Champs.A(T(x.T)), ["collision"] = x.Collision, ["couche"] = x.Couche };
+        if (x.Pieces is not null) o["pieces"] = new JsonArray([.. x.Pieces.Select(p => (JsonNode) new JsonObject { ["modele"] = p.Modele, ["habits"] = p.Habits, ["g"] = p.G, ["t"] = Champs.A(T(p.T)) })]);
+        foreach (var k in new[] { "vif", "porte", "plus" }) if (x.Brut?[k] is { } v) o[k] = v.DeepClone(); return (JsonNode) o;
+    })]);
+
+    /// <summary>Ce que l'export Blender doit ecrire pour ces objets, un element par modele place, et le milieu de l'ensemble.</summary>
+    public (JsonArray Objets, JsonArray Masques, double[] Centre) PourBlender(List<string> ids, List<Element> modifs)
+    {
+        var mod = modifs.ToDictionary(e => e.Id); var l = new JsonArray(); var c = new double[3]; var n = 0; var niveaux = new HashSet<string>();
+        foreach (var id in ids)
+        {
+            string? ou; lock (_niveauDe) ou = _niveauDe.GetValueOrDefault(id); var e = mod.GetValueOrDefault(id) ?? (ou is null ? null : Natifs(ou).GetValueOrDefault(id)); if (e is null) continue; if (e.N != "") niveaux.Add(e.N); if (e.Masque || e.Vivant) continue;
+            for (var i = 0; i < 3; i++) c[i] += e.T[i]; n++; var k = e.Modele != "" ? -1 : 0;
+            foreach (var (t, modele, habits, _) in e.Morceaux())
+            {
+                var m = k++; var o = new JsonObject { ["classe"] = e.Classe, ["modele"] = modele, ["habits"] = habits, ["nom"] = NomDe(modele), ["niveau"] = e.N == "" ? "Ajouts" : Repertoire.NomCourt(e.N), ["t"] = Champs.A(t), ["libre"] = !e.Collision };
+                if (e.Cle is not null) { o["cle"] = e.Cle; o["t0"] = Champs.A((m < 0 ? e.T0 : e.Pieces![m].T0) ?? t); } else o["id"] = e.Id; if (m >= 0) o["morceau"] = m; l.Add((JsonNode) o);
+            }
+        }
+        if (l.Count > 100000) throw new Probleme("Plus de cent mille objets d'un coup : Blender n'y arriverait pas. Baisse le rayon, ou choisis moins large.");
+        return (l, new JsonArray([.. modifs.Where(e => e.Masque && e.Cle is not null && niveaux.Contains(e.N)).Select(e => (JsonNode) e.Cle!)]), n == 0 ? c : [Math.Round(c[0] / n / 100) * 100, Math.Round(c[1] / n / 100) * 100, Math.Round(c[2] / n / 100) * 100]);
+    }
+
+    /// <summary>Applique ce que l'addon Blender a renvoye.</summary>
+    public (int Deplaces, int Ajouts, int Supprimes, int Propres) ReprendreBlender(JsonObject r)
+    {
+        if (r.S("carte", "Overland") != chargeur.Carte) throw new Probleme("Ce retour concerne une autre carte du jeu."); var l = new OrderedDictionary<string, Element?>(StringComparer.Ordinal);
+        foreach (var o in r.L("objets"))
+        {
+            var cle = o.S("cle"); var e = Fiche(cle)?.Copie() ?? new Element { Id = cle, Cle = cle, Modele = o.S("modele"), Habits = o.S("habits"), Classe = o.S("classe"), Nom = NomDe(o.S("modele") is { Length: > 0 } m ? m : o.L("pieces").FirstOrDefault().S("modele")), T0 = o.T("t0") }; e.Masque = false; e.T = o.T("t") ?? e.T;
+            if (o["pieces"] is JsonArray) { e.Noter("partiel", o.B("partiel")); e.Pieces = [.. o.L("pieces").Where(p => p.T("t") is { Length: 10 }).Select(p => new Morceau { Modele = p.S("modele"), Habits = p.S("habits"), T = p.T("t")!, T0 = p.T("t0") })]; } l[cle] = e;
+        }
+        List<string> T(string k) => [.. (r[k] as JsonArray ?? []).Select(x => x!.GetValue<string>())];
+        foreach (var c in T("supprimes")) { var e = Fiche(c)?.Copie() ?? new Element { Id = c, Cle = c, Nom = c.Split(':')[^1], T0 = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1] }; e.Masque = true; l[c] = e; } foreach (var id in T("ajoutsSupprimes")) l[id] = null;
+        foreach (var o in r.L("ajouts")) { var id = o.S("id") is { Length: > 0 } x ? x : Neuf(); var e = _modifs.GetValueOrDefault(id)?.Copie() ?? new Element { Classe = "Ajout", Couche = "Blender" }; (e.Id, e.Cle, e.T0, e.Modele, e.Habits, e.Nom, e.T, e.Pieces) = (id, null, null, o.S("modele"), o.S("habits"), o.S("nom"), o.T("t") ?? e.T, null); l[id] = e; }
+        Modifier([.. l.Select(x => (x.Key, x.Value))]); return ((int) r.D("deplaces"), r.L("ajouts").Count(), T("supprimes").Count, (int) r.D("propres"));
+    }
 
     // ---------------------------------------------------------------- poser un nouvel objet
 
@@ -484,12 +587,11 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
     private string _marque = ""; private string? _depuis; private bool _archiver;
     private readonly HashSet<string> _touches = new(StringComparer.Ordinal); // change ici depuis la derniere lecture du fichier
     private long _aGarder, _vu;
-    public int Scenes => (_reste["scenes"] as JsonArray)?.Count ?? 0;
     public event Action<string>? Dire;
 
     private void Vider()
     {
-        FinirGeste(false); Presenter(null); Choisir([]);
+        FinirGeste(false); Animer(null); Arreter(true); Presenter(null); Choisir([]); Courant = null; Visee = null; _scenes = []; _base.Clear(); _scenesTouchees.Clear();
         foreach (var id in _modifs.Keys.ToList()) { var n = _modifs[id].N; if (_modifs[id].Cle is not null) _niveauDe[id] = n; _modifs.Remove(id); Synchroniser(id); }
         _passe.Clear(); _futur.Clear(); _touches.Clear(); _aGarder = 0;
     }
@@ -505,11 +607,14 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
     {
         Nom = nom; _marque = p["marque"]?.GetValue<string>() ?? ""; _depuis = null; _archiver = false;
         var l = (p["modifs"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
-        p.Remove("modifs"); p.Remove("marque"); _reste = p;
-        foreach (var o in l) if (Element.Lire(o) is { } e) { _modifs[e.Id] = e; if (e.Cle is not null) _niveauDe[e.Id] = e.N; }
+        p.Remove("modifs"); p.Remove("marque");
+        foreach (var o in l) if (Element.Lire(o) is { } e) { _modifs[e.Id] = e; _base[e.Id] = e.Copie(); if (e.Cle is not null) _niveauDe[e.Id] = e.N; }
+        LireScenes(p["scenes"] as JsonArray); p.Remove("scenes"); _reste = p;
         foreach (var id in _modifs.Keys.ToList()) Synchroniser(id);
         Annoncer(); Version++;
     }
+    /// <summary>Retourne a la scene qu'on regardait, si elle existe encore.</summary>
+    private void Revenir((string Scene, string Etat, double T) ou) { if (_scenes.Find(s => s.Id == ou.Scene) is { } s && s.Etats.Find(e => e.Id == ou.Etat) is { Ligne: not null } e) MontrerScene(s, e, ou.T); }
     public Vector3? Lieu => _reste["lieu"] is JsonObject o && o["x"] is { } x && o["y"] is { } y ? new Vector3((float) (x.GetValue<double>() / 100), 0, (float) (y.GetValue<double>() / 100)) : null;
 
     public void Nouvelle() { if (_aGarder > 0) Garder(default); Vider(); (Nom, _reste, _marque, _depuis, _archiver, Etat) = (null, [], "", null, true, "Nouvelle carte"); Annoncer(); Version++; }
@@ -528,14 +633,14 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
     public void Suivi(Vector3 oeil)
     {
         var t = Environment.TickCount64;
-        if (EnGeste) return;
+        if (EnGeste || _joue is not null) return;
         if (_aGarder > 0 && t >= _aGarder) { Garder(oeil); return; }
         if (_aGarder > 0 || Nom is null || t - _vu < 1000) return;
         _vu = t;
         if (projets.Marque(Nom) is { Length: > 0 } m && _marque != "" && m != _marque)
         {
-            var choix = Choix; var p = projets.Lire(Nom);
-            Vider(); Reprendre(p, Nom);
+            var choix = Choix; var p = projets.Lire(Nom); var ou = Courant is { } c ? (c.Scene.Id, c.Etat.Id, c.T) : default;
+            Vider(); Reprendre(p, Nom); Revenir(ou);
             Choisir(choix.Where(id => Fiche(id) is { Masque: false }).ToList());
             Etat = "à jour"; Dire?.Invoke("Changements faits dans l'éditeur : repris.");
         }
@@ -549,26 +654,28 @@ public sealed class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, Moteur m
         {
             var o = (JsonObject) _reste.DeepClone();
             (o["format"], o["nom"]) = (3, Nom);
-            o["carte"] ??= "Overland";
+            o["carte"] = chargeur.Carte;
             if (oeil != default) o["lieu"] = new JsonObject { ["x"] = Math.Round(oeil.X * 100.0), ["y"] = Math.Round(oeil.Z * 100.0) };
-            o["modifs"] = new JsonArray([.. _modifs.Values.Select(e => (JsonNode) e.Ecrire())]);
-            o["scenes"] ??= new JsonArray();
+            o["modifs"] = new JsonArray([.. _base.Values.Select(e => (JsonNode) e.Ecrire())]);
+            o["scenes"] = new JsonArray([.. _scenes.Select(s => (JsonNode) EcrireScene(s))]);
             if (_marque != "") o["marque"] = _marque;
             if (_depuis is not null) o["depuis"] = _depuis;
             if (_archiver) o["archiver"] = true;
             // L'editeur a enregistre entre-temps : on reprend sa version, et on y remet ce qu'on a change ici.
             if (_marque != "" && projets.Marque(Nom) is { Length: > 0 } m && m != _marque)
             {
-                var miens = _touches.ToDictionary(id => id, id => _modifs.GetValueOrDefault(id)?.Copie()); var (passe, futur, choix) = (_passe.ToList(), _futur.ToList(), Choix);
+                var miens = _touches.ToDictionary(id => id, id => _base.GetValueOrDefault(id)?.Copie()); var (passe, futur, choix) = (_passe.Where(x => x.L is not null).ToList(), _futur.Where(x => x.L is not null).ToList(), Choix);
+                var scenes = _scenesTouchees.ToDictionary(id => id, id => _scenes.Find(x => x.Id == id)); var ou = Courant is { } c ? (c.Scene.Id, c.Etat.Id, c.T) : default;
                 var p = projets.Lire(Nom);
                 Vider(); Reprendre(p, Nom);
-                foreach (var (id, e) in miens) { if (e is null) _modifs.Remove(id); else _modifs[id] = e; Synchroniser(id); _touches.Add(id); }
-                _passe.AddRange(passe); _futur.AddRange(futur); Choisir(choix.Where(id => Fiche(id) is { Masque: false }).ToList());
+                foreach (var (id, e) in miens) { if (e is null) { _modifs.Remove(id); _base.Remove(id); } else { _modifs[id] = e; _base[id] = e.Copie(); } Synchroniser(id); _touches.Add(id); }
+                foreach (var (id, x) in scenes) { var k = _scenes.FindIndex(y => y.Id == id); if (x is null) { if (k >= 0) _scenes.RemoveAt(k); } else if (k >= 0) _scenes[k] = x; else _scenes.Add(x); _scenesTouchees.Add(id); }
+                _passe.AddRange(passe); _futur.AddRange(futur); Revenir(ou); Choisir(choix.Where(id => Fiche(id) is { Masque: false }).ToList());
                 continue;
             }
             if (projets.Garder(o).conflit) { _marque = "?"; continue; }
             (_marque, _depuis, _archiver) = (projets.Marque(Nom), null, false);
-            _touches.Clear();
+            _touches.Clear(); _scenesTouchees.Clear();
             Etat = "enregistré";
             return;
         }

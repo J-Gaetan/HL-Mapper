@@ -1,6 +1,7 @@
 // Un modele seul : vignettes de la bibliotheque, et vue tournante de l'explorateur. Un second rendu, cree au premier besoin.
 import * as THREE from 'three';
 import * as M from './matieres.js';
+import { lireHabits, matiereDuMorceau } from './commun.js';
 
 /** forme : charge un modele (chemin, detail) ; habits : materiaux remplaces. */
 export function creerVisionneuse(forme, matiereDe) {
@@ -22,7 +23,7 @@ export function creerVisionneuse(forme, matiereDe) {
   async function monter(chemin, detail, q, delai, habits) {
     const f = await forme(chemin, detail);
     if (!f.geo) throw new Error('rien à afficher');
-    const attentes = [], mats = chemin[0] === '~' ? matiereDe(chemin) : f.sections.map((s) => M.texturee(habits?.get(s.i) ?? s.m, q, (p) => p && attentes.push(p)));
+    const attentes = [], mats = chemin[0] === '~' ? matiereDe(chemin) : f.sections.map((s) => M.texturee(matiereDuMorceau(f, s, habits), q, (p) => p && attentes.push(p)));
     if (delai) await Promise.race([Promise.all(attentes), new Promise((r) => setTimeout(r, delai))]);
     return { f, m: new THREE.Mesh(f.geo, mats) };
   }
@@ -47,7 +48,7 @@ export function creerVisionneuse(forme, matiereDe) {
   function vignetteGroupe(l, canvas, encore, cadrage, secours) {
     const monterTous = (l) => Promise.all(l.slice(0, 120).map(async (o) => {
       try {
-        const { f, m } = await monter(o.modele, l.length > 3 ? 1 : 0, 128, 1500, o.habits ? new Map(o.habits.split('|').map((h) => { const i = h.indexOf('='); return [+h.slice(0, i), h.slice(i + 1)]; })) : null);
+        const { f, m } = await monter(o.modele, l.length > 3 ? 1 : 0, 128, 1500, o.habits ? lireHabits(o.habits) : null);
         const t = o.t; if (t) m.matrix.compose(new THREE.Vector3(t[0] / 100, t[2] / 100, t[1] / 100), new THREE.Quaternion(t[3], t[5], t[4], -t[6]), new THREE.Vector3(t[7], t[9], t[8])); else if (o.tourne) m.matrix.makeRotationY(o.tourne);
         m.matrixAutoUpdate = false; m.updateMatrixWorld(true);
         return { m, b: f.boite.clone().applyMatrix4(m.matrix) };

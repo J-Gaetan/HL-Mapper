@@ -4,9 +4,9 @@ using System.Runtime.InteropServices;
 
 namespace HLExtracteur.Natif;
 
-/// <summary>Un sommet tel que la carte graphique le lit : 24 octets.</summary>
+/// <summary>Un sommet tel que la carte graphique le lit : 28 octets.</summary>
 [StructLayout(LayoutKind.Sequential)]
-public struct Sommet { public float X, Y, Z; public uint Normale; public float U, V; }
+public struct Sommet { public float X, Y, Z; public uint Normale; public float U, V; public uint Peinture; }
 
 /// <summary>Place d'un objet : position en metres (X, Z, Y du jeu), rotation, taille.</summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -20,6 +20,7 @@ public sealed class Maillage
     public Sommet[] Sommets = [];
     public uint[] Indices = [];
     public Partie[] Parties = [];
+    public bool Peint; // ses sommets ont des couleurs a eux
     public Vector3 Bas, Haut;
     public int Detail, Details = 1;
     // Place dans les grands tampons.
@@ -53,8 +54,9 @@ public sealed class MatiereNative(int numero)
     public Matiere? Jeu;
     public Genre Genre = Genre.Opaque;
     public Vector3 Teinte = new(.45f, .42f, .36f);
-    public TextureNative? Couleur, Opacite;
-    public bool AlphaDansCouleur, Prete;
+    public bool Mele => Couleur is not null && (Deux is not null || Trois is not null || Jeu?.Monde > 0) && Genre <= Genre.Transparent;
+    public TextureNative? Couleur, Opacite, Deux, Trois, Masque; // deux et trois : les images posees par-dessus, dosees entre autres par le masque
+    public bool AlphaDansCouleur, Prete, Vive; // vive : toujours a pleine couleur, sans ombre
     public object? Suivi; // tenu par le chargeur
 }
 
@@ -79,6 +81,8 @@ public sealed class Groupe(int numero, Modele modele, string habits, int famille
     public readonly int Famille = famille;
     public readonly bool Loin = loin, Bloque = bloque;
     public readonly Dictionary<int, string> Par = habits.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(h => h.Split('=', 2)).Where(h => h.Length == 2 && int.TryParse(h[0], out _)).GroupBy(h => int.Parse(h[0])).ToDictionary(g => g.Key, g => g.First()[1]);
+    /// <summary>Couleur moyenne dont cet objet a ete repeint, vide si aucune.</summary>
+    public readonly string Peint = habits.Split('|').FirstOrDefault(h => h.StartsWith("*=#", StringComparison.Ordinal)) is { Length: 7 } p ? p[3..] : "";
     public int Total;
     /// <summary>Matieres de chaque partie, retrouvees une fois pour toutes.</summary>
     public readonly (Maillage De, MatiereNative[] Parties)[] Matieres = new (Maillage, MatiereNative[])[3];
@@ -90,12 +94,15 @@ public sealed class Groupe(int numero, Modele modele, string habits, int famille
 /// </summary>
 public sealed unsafe class Moteur : IDisposable
 {
-    private const int ParSommet = 24, PageSommets = 5 << 20, PageIndices = 20 << 20;
+    private const int ParSommet = 28, PageSommets = 5 << 20, PageIndices = 20 << 20;
     private sealed class Page { public uint Vao, Sommets, Indices; public Reserve S = null!, I = null!; }
     [StructLayout(LayoutKind.Sequential)] private struct GroupeGpu { public Vector4 Boule; public uint Debut, Total, Carte, Famille; }
     [StructLayout(LayoutKind.Sequential)] private struct Commande { public uint N, Instances, Premier; public int Base; public uint Debut, Matiere, Compteur, Seau; }
     [StructLayout(LayoutKind.Sequential)] private struct MatiereGpu { public Vector4 Teinte; public uint Couleur, Opacite, Drapeaux, Rien; public Vector4 M0, M1, M2, M3; }
-    private readonly record struct Seau(Genre Genre, bool Loin, int Page, int Couleur, int Opacite);
+    private readonly record struct Seau(Genre Genre, bool Loin, int Page, int Couleur, int Opacite, int Deux, int Trois, bool Mele);
+    /// <summary>Les reglages d'une couche, comme dans <see cref="Couche"/>.</summary>
+    [StructLayout(LayoutKind.Sequential)] private struct CoucheGpu { public Vector4 Poids, Dose, Regle, Teinte, Place; }
+    private uint _couches; private int _tailleCouches;
 
     private readonly List<Page> _pages = [];
     private readonly Reserve _places = new(1 << 20);
@@ -115,7 +122,7 @@ public sealed unsafe class Moteur : IDisposable
     public bool ARanger = true, MatieresChangees = true;
 
     private readonly uint _trier, _tasser, _ciel, _fin, _pyramide, _videVao, _couverture;
-    private readonly uint[] _dessiner = new uint[10], _reconnaitre = new uint[10];
+    private readonly uint[] _dessiner = new uint[10], _reconnaitre = new uint[10], _meler = new uint[4];
     private readonly uint _silhouette, _contour;
     private readonly Dictionary<(uint, string), int> _u = [];
     private readonly bool _compter;
@@ -131,7 +138,23 @@ public sealed unsafe class Moteur : IDisposable
     // Reglages
     public int Echantillons = 4;
     public float Finesse = 1, Fov = 60, Pres = .05f, Clarte = 1, Brume = 8000;
-    public bool Occlusion = true, Textures = true, Solides = true, Hitbox, LointainVisible = true, FilDeFer;
+    public bool Occlusion = true, Textures = true, Solides = true, Hitbox, LointainVisible = true, FilDeFer, Marques = true, ParNiveau;
+    /// <summary>Decalage de la vue dans la fenetre, en pixels, depuis le coin en bas a gauche.</summary>
+    public int ZoneX, ZoneY; public bool LointainCoupe;
+    /// <summary>Rien ne se dessine au-dessus de cette hauteur : pour voir dans une piece sans son plafond.</summary>
+    public float? Coupe;
+    public Vector3 SoleilVers = new(60, 100, 35), SoleilCouleur = new Vector3(1, .88f, .70f) * 2.4f, CielCouleur = new(1.9f), FondBas = BrumeCouleur, FondHaut = new(.18f, .34f, .52f);
+    public readonly record struct LampeVue(Vector3 P, float Portee, Vector3 Couleur, Vector3 Vers, float CosDedans, float CosDehors);
+    public LampeVue[] Lampes = [];
+    /// <summary>Traits et points ajoutes par-dessus le decor pour une image : trajets, portees, etincelles.</summary>
+    [StructLayout(LayoutKind.Sequential)] public struct Trait { public Vector3 A; public float Large; public Vector3 B; public float Genre; public Vector4 Couleur; }
+    public readonly List<Trait> Traits = [];
+    public void Ligne(Vector3 a, Vector3 b, Vector4 c, float large = 2, bool devant = false) => Traits.Add(new Trait { A = a, B = b, Couleur = c, Large = large, Genre = devant ? 1 : 0 });
+    public void Pastille(Vector3 p, Vector4 c, float taille, bool devant = true) => Traits.Add(new Trait { A = p, B = p, Couleur = c, Large = taille, Genre = devant ? 3 : 2 });
+    /// <summary>Une etincelle ou un peu de fumee : taille en metres, bords doux.</summary>
+    public void Lueur(Vector3 p, Vector4 c, float metres) => Traits.Add(new Trait { A = p, B = p, Couleur = c, Large = metres, Genre = 4 });
+    private uint _traits, _tampTraits; private int _tailleTraits;
+
     public readonly bool[] Familles = [true, true, true, true, true, true, true, true];
 
     // Mesures
@@ -154,6 +177,7 @@ public sealed unsafe class Moteur : IDisposable
         _pyramide = Gl.Programme("pyramide", (Gl.COMPUTE, Nuanceurs.Pyramide));
         _ciel = Gl.Programme("ciel", (Gl.VERTEX, Nuanceurs.PleinEcran), (Gl.FRAGMENT, Nuanceurs.Ciel));
         _fin = Gl.Programme("fin", (Gl.VERTEX, Nuanceurs.PleinEcran), (Gl.FRAGMENT, Nuanceurs.Fin));
+        for (var g = 0; g < 4; g++) _meler[g] = Gl.Programme($"melange {g}", (Gl.VERTEX, Nuanceurs.Sommets(false, true)), (Gl.FRAGMENT, Nuanceurs.Pixels(g, false, false, true)));
         for (var g = 0; g < 10; g++) _dessiner[g] = Gl.Programme($"dessin {g}", (Gl.VERTEX, Nuanceurs.Sommets(false)), (Gl.FRAGMENT, Nuanceurs.Pixels(g % 5, g >= 5)));
         for (var g = 0; g < 10; g++) _reconnaitre[g] = Gl.Programme($"choix {g}", (Gl.VERTEX, Nuanceurs.Sommets(true)), (Gl.FRAGMENT, Nuanceurs.Pixels(g % 5, g >= 5, true)));
         _silhouette = Gl.Programme("silhouette", (Gl.VERTEX, Nuanceurs.SilhouetteSommets), (Gl.FRAGMENT, Nuanceurs.SilhouettePixels));
@@ -209,10 +233,11 @@ public sealed unsafe class Moteur : IDisposable
         uint v; Gl.CreateVertexArrays(1, &v); p.Vao = v;
         Gl.VertexArrayVertexBuffer(v, 0, p.Sommets, 0, ParSommet);
         Gl.VertexArrayElementBuffer(v, p.Indices);
-        for (uint a = 0; a < 3; a++) { Gl.EnableVertexArrayAttrib(v, a); Gl.VertexArrayAttribBinding(v, a, 0); }
+        for (uint a = 0; a < 4; a++) { Gl.EnableVertexArrayAttrib(v, a); Gl.VertexArrayAttribBinding(v, a, 0); }
         Gl.VertexArrayAttribFormat(v, 0, 3, 0x1406, 0, 0);
         Gl.VertexArrayAttribFormat(v, 1, 4, 0x1400, 1, 12);
         Gl.VertexArrayAttribFormat(v, 2, 2, 0x1406, 0, 16);
+        Gl.VertexArrayAttribFormat(v, 3, 4, 0x1401, 1, 24);
         return p;
     }
 
@@ -277,9 +302,9 @@ public sealed unsafe class Moteur : IDisposable
         return n;
     }
 
-    public void Montrer(int lot, bool visible, bool loin)
+    public void Montrer(int lot, bool visible, bool loin, uint teinte = 0)
     {
-        var v = (visible ? 1u : 0u) | (loin ? 2u : 0u);
+        var v = (visible ? 1u : 0u) | (loin ? 2u : 0u) | teinte << 8; // teinte : couleur du niveau, pour les distinguer
         _etatLots[lot] = v;
         Gl.NamedBufferSubData(_lots, lot * 4, 4, &v);
     }
@@ -359,7 +384,7 @@ public sealed unsafe class Moteur : IDisposable
             if (g.Total == 0) continue;
             var m = g.Modele;
             (e.Boule, e.Debut, e.Total, e.Famille) = (m.Boule, debut, (uint) g.Total, (uint) g.Famille);
-            var visible = Familles[g.Famille] && (g.Loin ? LointainVisible : true);
+            var visible = Familles[g.Famille] && (!g.Loin || LointainVisible && !LointainCoupe);
             uint carte = 0;
             if (Solides && visible && g.Famille != 7)
             {
@@ -392,8 +417,8 @@ public sealed unsafe class Moteur : IDisposable
                     var mat = mats is null ? p.Matiere switch { "precise" => MatierePrecise, "mur" => MatiereMur, _ => MatiereHitbox } : mats[q];
                     if (mats is not null) Servir(mat);
                     if (mat.Genre == Genre.Rien) continue;
-                    var s = new Seau(mat.Genre, g.Loin, l.Page, mat.Couleur?.Etagere.Numero ?? 0, mat.Opacite?.Etagere.Numero ?? 0);
-                    var ordre = (ulong) s.Genre << 58 | (ulong) (s.Loin ? 1 : 0) << 57 | (ulong) (uint) s.Page << 48 | (ulong) (uint) s.Couleur << 24 | (uint) s.Opacite;
+                    var s = new Seau(mat.Genre, g.Loin, l.Page, mat.Couleur?.Etagere.Numero ?? 0, (mat.Opacite ?? mat.Masque)?.Etagere.Numero ?? 0, mat.Deux?.Etagere.Numero ?? 0, mat.Trois?.Etagere.Numero ?? 0, mat.Mele && !g.Loin);
+                    var ordre = (ulong) s.Genre << 61 | (ulong) (s.Mele ? 1 : 0) << 51 | (ulong) (s.Loin ? 1 : 0) << 60 | (ulong) (uint) s.Page << 52 | (ulong) (uint) s.Couleur << 38 | (ulong) (uint) s.Opacite << 25 | (ulong) (uint) s.Deux << 12 | (uint) s.Trois;
                     ordres.Add(ordre); _seauxVus[ordre] = s;
                     _nouvelles.Add(new Commande { N = (uint) p.Nombre, Premier = (uint) (l.PremierIndice + p.Debut), Base = l.PremierSommet, Debut = debut + (uint) k * (uint) g.Total, Matiere = (uint) mat.Numero, Compteur = (uint) (n * 4 + k) });
                 }
@@ -438,7 +463,7 @@ public sealed unsafe class Moteur : IDisposable
     private void EnvoyerMatieres()
     {
         MatieresChangees = false;
-        var l = new MatiereGpu[Math.Max(1, Matieres.Count)];
+        var l = new MatiereGpu[Math.Max(1, Matieres.Count)]; var couches = new List<CoucheGpu>();
         for (var i = 0; i < Matieres.Count; i++)
         {
             var m = Matieres[i]; var j = m.Jeu;
@@ -450,12 +475,29 @@ public sealed unsafe class Moteur : IDisposable
             if (j?.Motif is { Length: >= 12 } t && m.Couleur is not null) { f |= 4; (l[i].M0, l[i].M1, l[i].M2, l[i].M3) = (new(t[0], t[1], t[2], 0), new(t[3], t[4], t[5], 0), new(t[6], t[7], t[8], 0), new(t[9], t[10], t[11], 0)); }
             else if (j?.Iris is { } r) { f |= 16; l[i].M0 = new(MathF.Min(1, r[0] * 2.2f), MathF.Min(1, r[1] * 2.2f), MathF.Min(1, r[2] * 2.2f), 0); }
             if (j?.Gris == true) f |= 8;
-            l[i].M3.W = m.Genre switch { Genre.Transparent => m.Opacite is not null || m.AlphaDansCouleur ? 1 : .5f, Genre.Marque => m.Prete ? m.Opacite is not null || m.AlphaDansCouleur ? 1 : .5f : 0, Genre.Hitbox => .45f, _ => 1 };
+            if (m.Vive) f |= 128;
+            if (j?.Cadre is { Length: 4 } c) { f |= 1024; l[i].M0 = new(c[0], c[1], c[2], 0); l[i].M1 = new(c[3], 0, 0, 0); }
+            if (j?.Rond == true) f |= 2048;
+            (l[i].M1.W, l[i].M2.W) = (j?.Echelle ?? 1, j?.Delave ?? 0);
+            l[i].M3.W = m.Genre switch { Genre.Transparent => m.Opacite is not null || m.AlphaDansCouleur ? 1 : j is null ? .32f : .5f, Genre.Marque => m.Prete ? m.Opacite is not null || m.AlphaDansCouleur ? 1 : .5f : 0, Genre.Hitbox => .45f, _ => 1 };
+            if (m.Genre is Genre.Transparent or Genre.Marque) l[i].M3.W *= j?.Force ?? 1;
             l[i].Teinte = new(m.Teinte, MathF.Max(.05f, j?.Seuil ?? .333f));
-            (l[i].Couleur, l[i].Opacite, l[i].Drapeaux) = ((uint) (m.Couleur?.Couche ?? 0), (uint) (m.Opacite?.Couche ?? 0), f);
+            if (j is not null && m.Mele)
+            {
+                f |= 4096; var masque = m.Opacite is null && m.Masque is not null;
+                if (masque) f |= 8192;
+                l[i].M0 = new(j.Monde, j.Serre, j.EchelleMasque, j.CanalMasque switch { "g" => 1, "b" => 2, "a" => 3, _ => 0 });
+                var premier = couches.Count; var n = 0;
+                foreach (var (k, x) in (j.Couches ?? []).Zip([m.Deux, m.Trois]))
+                    couches.Add(x is null ? default : new CoucheGpu { Poids = new(k.Poids[0], k.Poids[1], k.Poids[2], k.Poids[3]), Dose = new(k.Fixe, k.Base + (masque ? 0 : k.Masque * .5f), masque ? k.Masque : 0, k.Haut), Regle = new(k.Pente, k.Decalage, k.Somme ? 1 : 0, x.Couche), Teinte = new(k.Teinte[0], k.Teinte[1], k.Teinte[2], k.Delave), Place = new(k.Echelle, k.Monde, k.Coeur, k.Bord) });
+                n = couches.Count - premier; l[i].Rien = n == 0 ? 0 : (uint) n << 24 | (uint) premier;
+            }
+            (l[i].Couleur, l[i].Opacite, l[i].Drapeaux) = ((uint) (m.Couleur?.Couche ?? 0), (uint) ((m.Opacite ?? m.Masque)?.Couche ?? 0), f);
         }
         if (_tailleMatieres < l.Length || _matieres == 0) { _tailleMatieres = l.Length * 3 / 2 + 256; Refaire(ref _matieres, (long) _tailleMatieres * sizeof(MatiereGpu)); }
         fixed (MatiereGpu* p = l) Gl.NamedBufferSubData(_matieres, 0, (nint) l.Length * sizeof(MatiereGpu), p);
+        if (_tailleCouches < couches.Count || _couches == 0) { _tailleCouches = couches.Count * 3 / 2 + 256; Refaire(ref _couches, (long) _tailleCouches * sizeof(CoucheGpu)); }
+        if (couches.Count > 0) fixed (CoucheGpu* p = CollectionsMarshal.AsSpan(couches)) Gl.NamedBufferSubData(_couches, 0, (nint) couches.Count * sizeof(CoucheGpu), p);
     }
 
     // ---------------------------------------------------------------- une image
@@ -512,11 +554,11 @@ public sealed unsafe class Moteur : IDisposable
         Gl.Disable(0x0B71);
         Gl.UseProgram(_ciel);
         var t = MathF.Tan(Fov * MathF.PI / 360);
-        V(_ciel, "droite", droite * t * l / h); V(_ciel, "haut", haut * t); V(_ciel, "devant", devant); V(_ciel, "brume", BrumeCouleur); V(_ciel, "zenith", new Vector3(.18f, .34f, .52f));
+        V(_ciel, "droite", droite * t * l / h); V(_ciel, "haut", haut * t); V(_ciel, "devant", devant); V(_ciel, "brume", FondBas); V(_ciel, "zenith", FondHaut);
         Gl.BindVertexArray(_videVao); Gl.DrawArrays(4, 0, 3);
         Gl.Enable(0x0B71); Gl.DepthFunc(0x0206); // plus proche ou egal, en profondeur inversee
 
-        Appels = 0;
+        Appels = 0; if (Coupe is not null) Gl.Enable(0x3000);
         if (_nbCommandes > 0)
         {
             if (FilDeFer) Gl.PolygonMode(0x0408, 0x1B01);
@@ -524,18 +566,21 @@ public sealed unsafe class Moteur : IDisposable
             Passer(Genre.Decoupe, vue, oeil);
             Gl.Enable(0x0BE2); Gl.BlendFunc(0x0302, 0x0303); Gl.DepthMask(0);
             Gl.Enable(0x8037); Gl.PolygonOffset(4, 4);
-            Passer(Genre.Marque, vue, oeil);
+            if (Marques) Passer(Genre.Marque, vue, oeil);
             Gl.Disable(0x8037);
             Passer(Genre.Transparent, vue, oeil);
             if (Hitbox) { Gl.Enable(0x8037); Gl.PolygonOffset(1, 1); Passer(Genre.Hitbox, vue, oeil); Gl.Disable(0x8037); }
             Gl.DepthMask(1); Gl.Disable(0x0BE2);
             if (FilDeFer) Gl.PolygonMode(0x0408, 0x1B02);
         }
+        if (Coupe is not null) Gl.Disable(0x3000);
+        Tracer(vue, oeil, l, h);
         Gl.BlitNamedFramebuffer(_fbo, _fboSimple, 0, 0, l, h, 0, 0, l, h, 0x4000, 0x2600);
         if (Occlusion) { Gl.BlitNamedFramebuffer(_fbo, _fboSimple, 0, 0, l, h, 0, 0, l, h, 0x100, 0x2600); Empiler(); (_vueAvant, _oeilAvant, _hizPret) = (vue, oeil, true); } else _hizPret = false;
         Gl.BindFramebuffer(0x8D40, 0);
         Gl.Disable(0x0B71);
         Gl.Disable(0x8DB9);
+        Gl.Viewport(ZoneX, ZoneY, l, h);
         Gl.UseProgram(_fin); Gl.BindTextureUnit(0, _couleurSimple); Gl.BindVertexArray(_videVao); Gl.DrawArrays(4, 0, 3);
         Entourer(vue, oeil, l, h);
         Gl.Enable(0x8DB9);
@@ -586,34 +631,58 @@ public sealed unsafe class Moteur : IDisposable
 
     private void Passer(Genre genre, Matrix4x4 vue, Vector3 oeil, bool choix = false, bool saute = false)
     {
-        uint courant = 0; var (page, tc, to) = (-1, -1, -1);
+        uint courant = 0; var (page, tc, to, t2, t3) = (-1, -1, -1, -1, -1);
         var clarte = (Textures ? 1.75f : 1) * Clarte; // les textures du jeu sont sombres
         for (var i = 0; i < _liste.Length; i++)
         {
-            var ((g, loin, pg, ec, eo), debut, fin) = _liste[i];
+            var ((g, loin, pg, ec, eo, e2, e3, mele), debut, fin) = _liste[i];
             if (g != genre) continue;
             if (choix && loin && genre == Genre.Marque) continue;
-            var prog = (choix ? _reconnaitre : _dessiner)[(int) genre + (loin ? 5 : 0)];
+            var prog = mele && !choix ? _meler[(int) genre] : (choix ? _reconnaitre : _dessiner)[(int) genre + (loin ? 5 : 0)];
             if (prog != courant)
             {
                 courant = prog;
                 Gl.UseProgram(prog);
-                Gl.BindBufferBase(Gl.SSBO, 0, _instances); Gl.BindBufferBase(Gl.SSBO, 2, _lots); Gl.BindBufferBase(Gl.SSBO, 4, _visibles); Gl.BindBufferBase(Gl.SSBO, 6, _sortie); Gl.BindBufferBase(Gl.SSBO, 11, _matieres);
+                Gl.BindBufferBase(Gl.SSBO, 0, _instances); Gl.BindBufferBase(Gl.SSBO, 2, _lots); Gl.BindBufferBase(Gl.SSBO, 4, _visibles); Gl.BindBufferBase(Gl.SSBO, 6, _sortie); Gl.BindBufferBase(Gl.SSBO, 11, _matieres); Gl.BindBufferBase(Gl.SSBO, 12, _couches);
                 Gl.BindTextureUnit(3, _couverture);
                 Gl.BindBuffer(Gl.INDIRECT, _sortie); if (_compter) Gl.BindBuffer(Gl.PARAMETRES, _parSeau);
                 Gl.UniformMatrix4fv(U(prog, "vue"), 1, 0, (float*) &vue); V(prog, "oeil", oeil);
-                V(prog, "soleil", new Vector3(1, .88f, .70f) * 2.4f * clarte); V(prog, "ciel", new Vector3(1.9f) * clarte); V(prog, "brume", BrumeCouleur);
+                V(prog, "soleil", SoleilCouleur * clarte); V(prog, "ciel", CielCouleur * clarte); V(prog, "brume", FondBas); V(prog, "soleilVers", Vector3.Normalize(SoleilVers)); Gl.Uniform1f(U(prog, "coupe"), Coupe ?? 1e9f);
+                if (!choix) Eclairer(prog, oeil);
                 if (choix) Gl.Uniform1i(U(prog, "saute"), saute ? 1 : 0);
-                Gl.Uniform2f(U(prog, "porteeBrume"), Brume * .09f, Brume); Gl.Uniform1i(U(prog, "sansTexture"), Textures ? 0 : 1);
+                Gl.Uniform2f(U(prog, "porteeBrume"), Brume * .09f, Brume); Gl.Uniform1i(U(prog, "sansTexture"), Textures && !ParNiveau ? 0 : 1); if (!choix) Gl.Uniform1i(U(prog, "parNiveau"), ParNiveau ? 1 : 0);
             }
             if (pg != page) Gl.BindVertexArray(_pages[page = pg].Vao);
             if (ec != tc) Gl.BindTextureUnit(0, _etageres[tc = ec].Texture);
             if (eo != to) Gl.BindTextureUnit(1, _etageres[to = eo].Texture);
+            if (e2 != t2) Gl.BindTextureUnit(5, _etageres[t2 = e2].Texture);
+            if (e3 != t3) Gl.BindTextureUnit(6, _etageres[t3 = e3].Texture);
             Gl.Uniform1ui(U(prog, "seau"), (uint) debut);
             if (_compter) Gl.MultiDrawElementsIndirectCount(4, 0x1405, (nint) debut * sizeof(Commande), i * 4, fin - debut, sizeof(Commande));
             else Gl.MultiDrawElementsIndirect(4, 0x1405, (nint) debut * sizeof(Commande), fin - debut, sizeof(Commande));
             Appels++;
         }
+    }
+
+    private void Eclairer(uint prog, Vector3 oeil)
+    {
+        var n = Math.Min(16, Lampes.Length); Gl.Uniform1i(U(prog, "nbLampes"), n); if (n == 0) return;
+        var v = stackalloc Vector4[48];
+        for (var i = 0; i < n; i++) { var x = Lampes[i]; v[i] = new(x.P - oeil, x.Portee); v[16 + i] = new(x.Couleur, x.CosDehors); v[32 + i] = new(x.Vers, x.CosDedans); }
+        Gl.Uniform4fv(U(prog, "lampes"), 48, (float*) v);
+    }
+
+    private void Tracer(Matrix4x4 vue, Vector3 oeil, int l, int h)
+    {
+        if (Traits.Count == 0) return;
+        if (_traits == 0) _traits = Gl.Programme("traits", (Gl.VERTEX, Nuanceurs.TraitsSommets), (Gl.FRAGMENT, Nuanceurs.TraitsPixels));
+        if (_tailleTraits < Traits.Count) { _tailleTraits = Traits.Count * 2; Refaire(ref _tampTraits, (long) _tailleTraits * sizeof(Trait)); }
+        var s = CollectionsMarshal.AsSpan(Traits); fixed (Trait* p = s) Gl.NamedBufferSubData(_tampTraits, 0, (nint) s.Length * sizeof(Trait), p);
+        Gl.Enable(0x0BE2); Gl.BlendFunc(0x0302, 0x0303); Gl.DepthMask(0);
+        Gl.UseProgram(_traits); Gl.BindVertexArray(_videVao); Gl.BindBufferBase(Gl.SSBO, 0, _tampTraits);
+        Gl.UniformMatrix4fv(U(_traits, "vue"), 1, 0, (float*) &vue); V(_traits, "oeil", oeil); Gl.Uniform2f(U(_traits, "ecran"), l, h); Gl.Uniform1f(U(_traits, "echelle"), h / 2f / MathF.Tan(Fov * MathF.PI / 360));
+        Gl.DrawArrays(4, 0, Traits.Count * 6);
+        Gl.DepthMask(1); Gl.Disable(0x0BE2);
     }
 
     private void Empiler()
@@ -673,14 +742,16 @@ public sealed unsafe class Moteur : IDisposable
     }
 
     /// <summary>Distance du premier objet rencontre vers le bas, sans compter les objets marques comme choisis. Null si rien.</summary>
-    public float? Sonder(Vector3 depuis)
+    public float? Sonder(Vector3 depuis) => Distance(depuis, 0, -MathF.PI / 2 + 1e-4f);
+    /// <summary>A quelle distance se trouve le premier solide dans cette direction. null : rien.</summary>
+    public float? Distance(Vector3 depuis, float lacet, float tangage)
     {
         if (_nbCommandes == 0) return null;
         var (fov, occlusion) = (Fov, Occlusion);
         (Fov, Occlusion) = (4, false);
         try
         {
-            var vue = VueProjection(0, -MathF.PI / 2 + 1e-4f, 16, 16);
+            var vue = VueProjection(lacet, tangage, 16, 16);
             Trier(vue, depuis, 4000, 16, 16);
             var (_, z) = Reconnaitre(7, 7, 3, 3, 16, 16, vue, depuis, true);
             return z > 0 ? Pres / z : null;
@@ -725,7 +796,7 @@ public sealed unsafe class Moteur : IDisposable
             Gl.BindVertexArray(_pages[m.Page].Vao); Gl.Uniform1ui(U(_silhouette, "debut"), (uint) debut);
             Gl.DrawElementsInstancedBaseVertex(4, m.NbIndices, 0x1405, (nint) m.PremierIndice * 4, nombre, m.PremierSommet);
         }
-        Gl.BindFramebuffer(0x8D40, 0); Gl.Enable(0x0BE2); Gl.BlendFunc(0x0302, 0x0303);
+        Gl.BindFramebuffer(0x8D40, 0); Gl.Viewport(ZoneX, ZoneY, l, h); Gl.Enable(0x0BE2); Gl.BlendFunc(0x0302, 0x0303);
         Gl.UseProgram(_contour); Gl.BindTextureUnit(0, _masque); Gl.Uniform2f(U(_contour, "pas"), 1f / l, 1f / h);
         Gl.BindVertexArray(_videVao); Gl.DrawArrays(4, 0, 3); Gl.Disable(0x0BE2);
     }
@@ -771,6 +842,22 @@ public sealed unsafe class Moteur : IDisposable
             (_lus, _nbLus) = (_liste, _nbCommandes);
             return true;
         }
+    }
+
+    /// <summary>Pour les essais : ce que coute l'image, modele par modele, du plus cher au moins cher.</summary>
+    public string Couts()
+    {
+        var n = new uint[Groupes.Count * 4];
+        fixed (uint* p = n) Gl.GetNamedBufferSubData(_compteurs, 0, (nint) n.Length * 4, p);
+        var l = new List<(string Modele, int Niveau, long Objets, long Triangles, string Genre, bool Loin, int Famille, int Par)>();
+        foreach (var g in Groupes)
+            for (var k = 0; k < 4; k++)
+                if (n[g.Numero * 4 + k] is > 0 and var c && g.Modele.Niveaux[k] is { } m)
+                    l.Add((g.Modele.Chemin[(g.Modele.Chemin.LastIndexOf('/') + 1)..].Split('.')[0], k, c, c * (long) m.NbIndices / 3, k < 3 && g.Matieres[k].Parties is { Length: > 0 } q ? string.Join("+", q.Select(x => x.Genre).Distinct()) : "?", g.Loin, g.Famille, m.NbIndices / 3));
+        string S(IEnumerable<(string Modele, int Niveau, long Objets, long Triangles, string Genre, bool Loin, int Famille, int Par)> x) => $"{x.Sum(v => v.Objets),9} objets {x.Sum(v => v.Triangles) / 1e6,8:0.00} M triangles";
+        return "TOTAL " + S(l) + "\n" + string.Join("\n", l.GroupBy(v => (v.Loin, v.Famille)).OrderByDescending(g => g.Sum(v => v.Triangles)).Select(g => $"{(g.Key.Loin ? "loin " : "pres ")}famille {g.Key.Famille} {S(g)}")) + "\n"
+            + string.Join("\n", l.GroupBy(v => (v.Loin, v.Niveau)).OrderBy(g => g.Key).Select(g => $"{(g.Key.Loin ? "loin " : "pres ")}niveau {g.Key.Niveau} {S(g)}")) + "\n" + string.Join("\n", l.GroupBy(v => v.Genre).OrderByDescending(g => g.Sum(v => v.Triangles)).Select(g => $"{g.Key,-24} {S(g)}")) + "\n\n"
+            + string.Join("\n", l.GroupBy(v => (v.Modele, v.Niveau)).OrderByDescending(g => g.Sum(v => v.Triangles)).Take(40).Select(g => $"{g.Key.Modele,-52} niveau {g.Key.Niveau} {g.First().Par,7} tri {S(g)} {g.First().Genre}"));
     }
 
     /// <summary>Image de la fenetre, de haut en bas, quatre octets par point.</summary>

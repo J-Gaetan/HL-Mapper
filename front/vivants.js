@@ -81,9 +81,10 @@ export function creerVivants(x) {
   }
   /** Garde les modeles qui s'ouvrent vraiment : sinon la silhouette suffit. */
   async function lisibles(l) { const ok = await Promise.all(l.map((m) => x.forme(m.modele).then((f) => !!f.geo, () => false))); return l.filter((_, i) => ok[i]); }
+  const silhouette = (genre, r) => (r.sorte === 'spot' ? '~projecteur' : r.id === 'zone-boule' ? '~zone-boule' : GENRES[genre].modele);
   async function apparence(e, genre, r) {
     const l = await lisibles(await modelesDe(genre, r));
-    if (l.length) { e.modele = ''; e.pieces = l.map((m) => piece(e.t, m)); } else { e.modele = GENRES[genre].modele; e.pieces = undefined; }
+    if (l.length) { e.modele = ''; e.pieces = l.map((m) => piece(e.t, m)); } else { e.modele = silhouette(genre, r); e.pieces = undefined; }
     if (genre === 'personnage') e.approche = !r.modele && !exactes.has(r.id);
     return e;
   }
@@ -111,7 +112,7 @@ export function creerVivants(x) {
     const taille = genre === 'mur' ? [0.2, 4, 3] : genre === 'zone' ? (r.id === 'zone-boule' ? [6, 6, 6] : [6, 6, 3]) : [1, 1, 1];
     const [X, Y, Z] = versJeu(p, new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
     const t = [X, Y, Z, ...(r.sorte === 'spot' ? quaternion(-90, 0, 0) : genre === 'zone' ? quaternion(0, 0, 0) : quaternion(0, lacet, 0)), ...taille];
-    const e = { modele: r.sorte === 'spot' ? '~projecteur' : r.id === 'zone-boule' ? '~zone-boule' : G.modele, habits: '', classe: G.un, nom: r.nom ?? lisible(nomDe(r.id)), n: '', g: 'vivants', t, collision: true, couche: 'Base', vif: { genre, ...DEFAUTS[genre](r) } };
+    const e = { modele: silhouette(genre, r), habits: '', classe: G.un, nom: r.nom ?? lisible(nomDe(r.id)), n: '', g: 'vivants', t, collision: true, couche: 'Base', vif: { genre, ...DEFAUTS[genre](r) } };
     await apparence(e, genre, r);
     x.ajouter([e]);
   }

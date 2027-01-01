@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { zipSync } from 'fflate';
 
@@ -23,7 +23,9 @@ function ramasser(dossier, prefixe) {
   return l;
 }
 
-// 1. La page de l'editeur.
+// 1. La page de l'editeur, et la liste des personnages, creatures et lumieres, commune avec l'application.
+const { PERSONNES, BETES, ENNEMIS, LUEURS } = await import(pathToFileURL(ici('front/catalogue.js')));
+writeFileSync(ici('src/web/catalogue.json'), JSON.stringify({ PERSONNES, BETES, ENNEMIS, LUEURS }));
 await build({ entryPoints: [ici('front/app.js')], outfile: ici('src/web/app.js'), bundle: true, minify: true, format: 'iife', target: ['chrome110', 'firefox115'], legalComments: 'eof', logLevel: 'warning' });
 for (const f of ['index.html', 'ouvrier.js']) cpSync(ici('front', f), ici('src/web', f));
 

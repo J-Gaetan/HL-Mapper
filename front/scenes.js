@@ -150,7 +150,7 @@ export function creerScenes(x) {
       return `Il disparaît ${quand}. Ctrl+Z pour revenir.`;
     }
     if (!bouge(e.t, v.t) && memeVif(e, v) && !e.pieces?.some((p, k) => !v.pieces?.[k] || bouge(p.t, v.pieces[k].t)) && vu(v)) { // collision, matiere, nom : pour toute la scene
-      for (const k of V) if (k) { Object.assign(k, { collision: e.collision, habits: e.habits, couche: e.couche, nom: e.nom, partiel: e.partiel }); if (e.pieces) k.pieces?.forEach((p, n) => { p.habits = e.pieces[n]?.habits; }); }
+      for (const k of V) if (k) { Object.assign(k, { collision: e.collision, habits: e.habits, couche: e.couche, nom: e.nom, partiel: e.partiel, porte: e.porte && { ...e.porte }, verrou: e.verrou && { ...e.verrou }, plus: e.plus && { ...e.plus } }); if (e.pieces) k.pieces?.forEach((p, n) => { p.habits = e.pieces[n]?.habits; }); }
       if (V[0]?.cle && !change(V[0])) base.delete(id); else if (V[0]) base.set(id, copie(V[0]));
       scene.etats.forEach((s, m) => { if (m && s.objets.has(id)) s.objets.set(id, copie(V[m])); });
       return '';

@@ -79,6 +79,14 @@ internal sealed class Appli
                 case "verifier": Verification.Lancer(string.Join(' ', libres), R, J, Repertoire.Lire(R, J)); break;
                 case "mesurer": Mesure.Lancer(J, Repertoire.Lire(R, J), float.Parse(libres[0]), float.Parse(libres[1]), float.Parse(libres[2])); break;
                 case "regler": Regler(libres); break;
+                case "controler": Controle.Lancer(J, libres[0], libres.Count > 1 ? int.Parse(libres[1]) : 0, libres.Count > 2 ? int.Parse(libres[2]) : 1); break; // mise au point
+                case "ou": Controle.Ou(J, Repertoire.Lire(R, J), libres[0], libres.Count > 1 ? int.Parse(libres[1]) : 20); break; // mise au point
+                case "cliche": // mise au point : une vue dessinee par le processeur, la ou il n'y a pas de carte graphique
+                    { var rep = Repertoire.Lire(R, J); var m = new Matieres(J); using var v = new HLExtracteur.Natif.Vignettes(J, new Modeles(J), m, new Textures(m), R.Sortie); var t = (options.GetValueOrDefault("taille") ?? "1200x800").Split('x'); v.Cliche(rep, libres[0], [.. libres[1].Split(',').Select(x => float.Parse(x, CultureInfo.InvariantCulture))], (float) (Nombre(options, "rayon") ?? 60), int.Parse(t[0]), int.Parse(t[1]), options.GetValueOrDefault("lieu") ?? "Overland", options.GetValueOrDefault("chercher") ?? ""); break; }
+                case "pres": Controle.Pres(J, Repertoire.Lire(R, J), [.. libres[0].Split(',').Select(x => float.Parse(x, CultureInfo.InvariantCulture))], libres.Count > 1 ? libres[1] : ""); break; // mise au point
+                case "image": File.WriteAllBytes(libres[1], new Textures(new Matieres(J)).Png(libres[0])); break; // mise au point
+                case "modeles": ControleModeles.Lancer(J, libres[0], libres.Count > 1 ? int.Parse(libres[1]) : 150); break; // mise au point
+                case "decrire": Controle.Decrire(J, libres[0], libres[1]); break; // mise au point
                 case "aide": Console.WriteLine(Aide); break;
                 default: throw new Probleme($"Commande inconnue : {mots[0]}. Tape : aide");
             }
@@ -112,7 +120,7 @@ internal sealed class Appli
     private static (List<string> Libres, Dictionary<string, string> Options) Decouper(IEnumerable<string> mots)
     {
         var drapeaux = new HashSet<string> { "sans-ouvrir", "navigateur", "hitbox", "sans-occlusion", "sans-lointain", "solides-caches", "panneaux" };
-        var valeurs = new HashSet<string> { "port", "photo", "vue", "taille", "rayon", "textures", "attendre", "chercher", "lieu", "lissage", "projet", "script" };
+        var valeurs = new HashSet<string> { "port", "photo", "vue", "taille", "rayon", "textures", "attendre", "chercher", "lieu", "lissage", "projet", "script", "finesse", "onglet" };
         var libres = new List<string>();
         var options = new Dictionary<string, string>();
         using var e = mots.GetEnumerator();

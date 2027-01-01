@@ -1,13 +1,13 @@
 # Atelier de carte
 
-Éditeur de carte **hors jeu** pour Hogwarts Legacy, pensé pour les serveurs **Arcane MP**. Il ouvre les fichiers du jeu installé sur ton PC, affiche les lieux en 3D dans le navigateur, et exporte tes changements en ressource de serveur ou vers Blender. Le Creator Kit n'est pas nécessaire.
+Éditeur de carte **hors jeu** pour Hogwarts Legacy, pensé pour les serveurs **Arcane MP**. Il ouvre les fichiers du jeu installé sur ton PC, affiche les lieux en 3D, et exporte tes changements en ressource de serveur ou vers Blender. Le Creator Kit n'est pas nécessaire.
 
 Projet non officiel, sans lien avec les éditeurs du jeu ni avec Arcane MP. Aucun fichier du jeu n'est fourni, et le dossier du jeu n'est jamais modifié.
 
 ## Deux façons de l'ouvrir
 
-- `Atelier-de-carte.bat` : l'éditeur complet.
-- `Atelier de carte.exe` : l'application Windows, avec son propre moteur de dessin, beaucoup plus rapide. On y voit la carte complète, on y déplace, ajoute et masque des objets. Scènes, personnages et envoi au serveur restent dans l'éditeur pour l'instant ; les deux partagent les mêmes cartes.
+- `Atelier de carte.exe` : l'application Windows, avec son propre moteur de dessin. C'est la plus rapide, et elle fait tout.
+- `Atelier-de-carte.bat` : l'éditeur d'avant, dans une fenêtre de navigateur. Utile si la carte graphique n'a pas OpenGL 4.6. Les deux partagent les mêmes cartes et peuvent rester ouverts ensemble.
 
 ## Ce qu'il fait
 
@@ -24,7 +24,7 @@ Projet non officiel, sans lien avec les éditeurs du jeu ni avec Arcane MP. Aucu
 
 1. Installe le [.NET 10 Runtime, version Windows x64](https://dotnet.microsoft.com/download/dotnet/10.0).
 2. Télécharge le fichier `HL-Extracteur-….zip` de la [dernière version](https://github.com/J-Gaetan/HL-Mapper/releases/latest).
-3. Décompresse-le où tu veux, puis lance `Atelier-de-carte.bat`.
+3. Décompresse-le où tu veux, puis lance `Atelier de carte.exe`.
 
 Le mode d'emploi complet est dans `LISEZMOI.txt`.
 

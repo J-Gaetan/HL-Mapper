@@ -1,5 +1,30 @@
 # Versions
 
+## 0.11.0
+
+L'application fait maintenant tout ce que fait l'éditeur. Les deux restent livrés, sur les mêmes cartes.
+
+- Application : mêmes menus, mêmes outils et mêmes panneaux que l'éditeur. Objets, objets animés, effets, kits et favoris, avec aperçu qui tourne ; monde et plan ; vivants ; affichage ; repères.
+- Application : personnages, créatures, ennemis, lumières, sons, effets, textes, zones, murs invisibles, trajets à la souris, et « Voir marcher ».
+- Application : scènes et ligne de temps, apparitions toutes prêtes, effets et sons, déclencheurs.
+- Application : portes, réglages de jeu, matières, remplacer, poser au sol, promenade à pied, vue de dessus, heure du jour, fichiers du jeu.
+- Application : envoi au serveur, sur ce PC ou en SFTP, export et retour de Blender, versions précédentes.
+- « Mesurer la vitesse » attend la fin du chargement avant de compter.
+
+Les objets ont tous été contrôlés, sur les 3 742 niveaux du jeu et les 20 552 modèles qu'ils emploient. Corrigé dans les deux versions :
+
+- Environ 1 950 pièces n'étaient pas à leur place : bougies au pied de leur lustre, balanciers d'horloge, cristaux, morceaux d'objets étirés. Même chose pour 4 500 flammes, lumières et sons.
+- 17 000 rubans et environ 540 pièces, que le jeu garde cachés, s'affichaient quand même.
+- Les tableaux étaient vides : ils ont leur peinture.
+- Mousse, salissures, seconde brique, seconde écorce : le jeu mélange jusqu'à trois images sur une même surface, selon la peinture du modèle. L'Atelier n'en montrait qu'une. Il suit maintenant les mêmes règles, relevées dans les programmes du jeu.
+- Les images que le jeu projette selon la place dans le monde (roches, mines, sanctuaires) ont la bonne taille.
+- Les matières prennent leur vraie teinte, leur luminosité et leur nombre de répétitions.
+- Les objets vus de loin au château et à Pré-au-Lard étaient des plaques grises : lierre, rambardes, fenêtres.
+- Toits enneigés et feuillages d'hiver au milieu d'un décor d'automne : tout est à la même saison.
+- Une zone ronde se dessine ronde, et un projecteur en projecteur, dès qu'on les pose.
+
+Au premier lancement, la liste des niveaux se refait une fois, une à deux minutes, et les modèles se convertissent de nouveau au fur et à mesure.
+
 ## 0.10.0
 
 - L'application Windows modifie la carte. Clic pour choisir un objet, cadre pour en prendre plusieurs, et le menu « Un clic prend » : l'objet seul, ce qui le touche, tous les mêmes, le niveau ou le lieu entier. Contour orange, visible à travers les murs.

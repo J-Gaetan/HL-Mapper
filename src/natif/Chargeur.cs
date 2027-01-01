@@ -25,7 +25,7 @@ public sealed class Chargeur : IDisposable
 
     private sealed class NiveauVif
     {
-        public Fiche Fiche = null!;
+        public Fiche Fiche = null!; public string Carte = ""; public bool Grotte;
         public (int X, int Y)[] Cases = [];
         public int X0, Y0, X1, Y1;
         public volatile Etat Etat;
@@ -60,7 +60,7 @@ public sealed class Chargeur : IDisposable
     private sealed class Carre { public string Nom = ""; public float X0, Y0, X1, Y1; public bool Uni; public Lot? Leger, Parure, Autre, Fin; public readonly EnCours Fins = new(), Plus = new(); public int Montre, Etat = -1; public string Sol = ""; public FTransform PoseSol; public Lazy<Peinture?> Peinture = null!; }
     private sealed record Peinture(string Matiere, double[] U, double[] V);
     private sealed class TextureSuivie { public TextureNative? T; public volatile Etat Etat; public string Chemin = ""; public int Taille; public bool EnCouleur; public float Rang; public readonly List<MatiereNative> Pour = []; }
-    private sealed class MatiereSuivie { public volatile bool Demande; public long Vu; public MatiereNative M = null!; public string Chemin = ""; public bool Loin; public volatile Etat Etat; public float Rang = float.MaxValue; public TextureSuivie? Couleur, Opacite; }
+    private sealed class MatiereSuivie { public volatile bool Demande; public long Vu; public MatiereNative M = null!; public string Chemin = ""; public bool Loin; public volatile Etat Etat; public float Rang = float.MaxValue; public TextureSuivie? Couleur, Opacite, Deux, Trois, Masque; public bool Porte(TextureSuivie t) => Couleur == t || Opacite == t || Deux == t || Trois == t || Masque == t; }
 
     private readonly Jeu _jeu; private readonly Repertoire _rep; private readonly Modeles _modeles; private readonly Matieres _matieres; private readonly Textures _textures; private readonly Moteur _moteur;
     private NiveauVif[] _niveaux = [];
@@ -118,10 +118,10 @@ public sealed class Chargeur : IDisposable
     {
         Etape = "Plan du monde";
         _rep.Placer(_rep.Niveaux.Keys.First()); // relie les niveaux au monde ouvert
-        _niveaux = _rep.Niveaux.Values.AsParallel().Where(f => f.Cases.Count > 0 && !Repertoire.EstSpecial(f.Chemin) && Repertoire.Role(f.Chemin) != "saisons" && _rep.Placer(f.Chemin).Carte == "Overland" && !_rep.EstGrotte(f.Chemin)).Select(f =>
+        _niveaux = _rep.Niveaux.Values.AsParallel().Where(f => f.Cases.Count > 0 && !Repertoire.EstSpecial(f.Chemin) && Repertoire.Role(f.Chemin) != "saisons").Select(f =>
         {
             var c = _rep.CasesDansLeMonde(f).Distinct().ToArray();
-            return new NiveauVif { Fiche = f, Cases = c, X0 = c.Min(p => p.X), X1 = c.Max(p => p.X), Y0 = c.Min(p => p.Y), Y1 = c.Max(p => p.Y) };
+            return new NiveauVif { Fiche = f, Carte = _rep.Placer(f.Chemin).Carte, Grotte = _rep.EstGrotte(f.Chemin), Cases = c, X0 = c.Min(p => p.X), X1 = c.Max(p => p.X), Y0 = c.Min(p => p.Y), Y1 = c.Max(p => p.Y) };
         }).ToArray();
         new Thread(() => { try { LireCarres(); } catch (Exception e) { Serilog.Log.Error(e, "Carte lointaine"); } }) { IsBackground = true, Name = "Carte lointaine" }.Start();
         long tour = 0;
@@ -156,10 +156,12 @@ public sealed class Chargeur : IDisposable
             }
         }
 
+        var (carte, isoles, masques) = (Carte, Isoles, Masques);
         foreach (var n in _niveaux)
         {
             var dans = false; var mieux = float.MaxValue;
-            if (n.X0 * 50f - oeil.X <= rayon + 60 && oeil.X - (n.X1 + 1) * 50f <= rayon + 60 && n.Y0 * 50f - oeil.Z <= rayon + 60 && oeil.Z - (n.Y1 + 1) * 50f <= rayon + 60)
+            // Une grotte sous le chateau ne se voit que de l'interieur : on ne la charge que si on y est entre.
+            if (Admis(n, carte, isoles, masques) && n.X0 * 50f - oeil.X <= rayon + 60 && oeil.X - (n.X1 + 1) * 50f <= rayon + 60 && n.Y0 * 50f - oeil.Z <= rayon + 60 && oeil.Z - (n.Y1 + 1) * 50f <= rayon + 60)
                 foreach (var c in n.Cases) { var d = Ecart(c, oeil); if (d < mieux) mieux = d; }
             dans = mieux <= rayon;
             if (!dans)
@@ -184,7 +186,7 @@ public sealed class Chargeur : IDisposable
                 cases[(l.X, l.Y)] = ok && cases.GetValueOrDefault((l.X, l.Y), true);
             }
         }
-        if (_carresLus) Carres(oeil, Toucher);
+        if (_carresLus && carte == "Overland" && isoles is null) Carres(oeil, Toucher);
         foreach (var (m, ou, r, bloque) in Edites)
         {
             var d = MathF.Max(0, (ou - oeil).Length() - r);
@@ -201,7 +203,7 @@ public sealed class Chargeur : IDisposable
         {
             if (m.Rate) continue;
             var un = m.Niveaux[0] ?? m.Niveaux[1] ?? m.Niveaux[2];
-            if (!m.Chemin.StartsWith('~'))
+            if (!m.Chemin.StartsWith('~') || Silhouettes.Connues.Contains(m.Chemin))
             {
                 if (un is null) Demander(aFaire, m, 2, m.Distance);
                 else if (Math.Min(m.Voulu, m.Details - 1) is var v && m.Niveaux[v] is null && (m.Absents >> v & 1) == 0 && !Enumerable.Range(0, v).Any(k => m.Niveaux[k] is not null)) Demander(aFaire, m, v, m.Distance + 150);
@@ -244,6 +246,26 @@ public sealed class Chargeur : IDisposable
         }
     }
 
+    /// <summary>Carte du jeu affichee, niveaux a montrer seuls, et niveaux caches par l'utilisateur.</summary>
+    public volatile string Carte = "Overland"; public volatile HashSet<string>? Isoles; public volatile HashSet<string> Masques = new(StringComparer.OrdinalIgnoreCase);
+    private static bool Admis(NiveauVif n, string carte, HashSet<string>? isoles, HashSet<string> masques) => n.Carte == carte && (isoles is null ? !n.Grotte && !masques.Contains(n.Fiche.Chemin) : isoles.Contains(n.Fiche.Chemin));
+    /// <summary>Les niveaux lus autour de la camera, avec leur nombre d'objets. Ceux qu'on a caches restent dans la liste.</summary>
+    public List<(string Chemin, int N)> Charges()
+    {
+        var (carte, oeil, r, isoles) = (Carte, Oeil, Rayon, Isoles);
+        return [.. _niveaux.Where(n => n.Carte == carte && (!n.Grotte || isoles?.Contains(n.Fiche.Chemin) == true) && (n.Lots.Length > 0 || Masques.Contains(n.Fiche.Chemin) && n.Cases.Any(c => Ecart(c, oeil) <= r))).Select(n => (n.Fiche.Chemin, n.Fiche.Objets + n.Fiche.Morceaux))];
+    }
+    /// <summary>Tous les niveaux proches, pour y lire ce qui n'a pas de modele.</summary>
+    public List<string> Proches(Vector3 ou, float rayon) { var (carte, isoles, masques) = (Carte, Isoles, Masques); return [.. _niveaux.Where(n => Admis(n, carte, isoles, masques) && n.Cases.Any(c => Ecart(c, ou) <= rayon)).Select(n => n.Fiche.Chemin)]; }
+    /// <summary>L'emprise des objets poses d'un niveau, en metres.</summary>
+    public (Vector3 Bas, Vector3 Haut)? Limites(string chemin)
+    {
+        if (_parChemin.Count == 0) foreach (var n in _niveaux) _parChemin[n.Fiche.Chemin] = n;
+        if (!_parChemin.TryGetValue(chemin, out var v)) return null; var (a, b) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
+        foreach (var l in v.Lots) foreach (var o in l.Objets) { a = Vector3.Min(a, o.P); b = Vector3.Max(b, o.P); }
+        return a.X > b.X ? null : (a, b);
+    }
+
     private void Demander(List<(float, Action)> l, Modele m, int niveau, float rang)
     {
         if ((m.Demandes >> niveau & 1) != 0) return;
@@ -251,7 +273,7 @@ public sealed class Chargeur : IDisposable
         {
             lock (m) { if ((m.Demandes >> niveau & 1) != 0) return; m.Demandes |= 1 << niveau; }
             Maillage? x = null;
-            try { x = niveau == 3 ? Collision(m.Chemin) : _uniques.TryGetValue(m.Chemin, out var faire) ? faire() : Lire(_modeles.Lire(m.Chemin, niveau)); }
+            try { x = m.Chemin[0] == '~' ? niveau == 3 ? null : Silhouettes.Maillage(m.Chemin) : niveau == 3 ? Collision(m.Chemin) : _uniques.TryGetValue(m.Chemin, out var faire) ? faire() : Lire(_modeles.Lire(m.Chemin, niveau)); }
             catch (Exception e) { if (niveau < 3) { if (!m.Rate) Interlocked.Increment(ref Rates0); Serilog.Log.Debug(e, "Modele illisible : {Chemin}", m.Chemin); } }
             _prets.Enqueue(() => Recevoir(m, niveau, x));
         }));
@@ -316,7 +338,7 @@ public sealed class Chargeur : IDisposable
             for (var i = 0; i < l.Objets.Length; i++) { l.Objets[i].Groupe = g[l.De[i]]; l.Objets[i].Lot = (uint) l.Numero | (garde[l.De[i]] ? 0x80000000u : 0); }
             l.Debut = _moteur.Ajouter(l.Objets);
             l.Pose = true;
-            if (!l.Loin) _moteur.Montrer(l.Numero, true, false);
+            if (!l.Loin) _moteur.Montrer(l.Numero, true, false, (uint) (l.Niveau.GetHashCode() & 0xffffff) | 1);
             if (!l.Loin && _caches.TryGetValue(l.Niveau, out var caches)) for (var i = 0; i < l.Noms.Length; i++) if (caches.Contains(l.Noms[i].Cle)) _moteur.Cacher(l.Debut + i, 0, true);
             _ordre = null;
         }
@@ -329,11 +351,11 @@ public sealed class Chargeur : IDisposable
         for (var i = 0; i < l.Length; i++)
         {
             var p = x.Parties[i];
-            var s = Trouver(p.Matiere, g.Loin);
-            if (g.Par.TryGetValue(p.Numero, out var h) && h != p.Matiere)
+            var s = Trouver(Teindre(p.Matiere, g, x), g.Loin);
+            if (g.Par.TryGetValue(p.Numero, out var h) && (h = Section.Choisir(p.Matiere, h)) != p.Matiere)
             {
                 // Le sol lointain porte en jeu une matiere de saison, sans image : on garde celle qui a ete peinte pour lui.
-                var a = Trouver(h, g.Loin);
+                var a = Trouver(Teindre(h, g, x), g.Loin);
                 if (!g.Loin) s = a;
                 else
                 {
@@ -345,6 +367,14 @@ public sealed class Chargeur : IDisposable
             l[i] = s.M;
         }
         return (l, sur);
+    }
+
+    /// <summary>Une matiere faite de plusieurs images se melange selon la peinture des sommets. Un objet repeint, ou un modele sans peinture, a sa propre version.</summary>
+    private string Teindre(string chemin, Groupe g, Maillage x)
+    {
+        if (g.Loin || chemin == "" || chemin[0] == '~' || chemin.Contains('@')) return chemin;
+        var code = g.Peint != "" ? g.Peint : x.Peint ? "" : "FFFF";
+        return code == "" || _matieres.Simple(chemin) ? chemin : chemin + "#" + code;
     }
 
     /// <summary>Cette matiere est portee par un objet pose : elle doit etre chargee, et le rester.</summary>
@@ -374,6 +404,8 @@ public sealed class Chargeur : IDisposable
         {
             if (s.Couleur is { } c) s.Couleur = Image(c.Chemin, taille, c.EnCouleur, s, c.Rang);
             if (s.Opacite is { } o) s.Opacite = Image(o.Chemin, taille, false, s, o.Rang);
+            if (s.Deux is { } d) s.Deux = Image(d.Chemin, taille, true, s, d.Rang);
+            if (s.Trois is { } e) s.Trois = Image(e.Chemin, taille, true, s, e.Rang);
             Vetir(s.M);
         }
     }
@@ -385,15 +417,15 @@ public sealed class Chargeur : IDisposable
         foreach (var (cle, t) in _images)
         {
             if (t.Etat != Etat.La || t.T is null) continue;
-            t.Pour.RemoveAll(m => m.Suivi is not MatiereSuivie s || s.Couleur != t && s.Opacite != t);
+            t.Pour.RemoveAll(m => m.Suivi is not MatiereSuivie s || !s.Porte(t));
             if (t.Pour.Count > 0)
             {
                 if (!plein || t.Pour.Any(m => ((MatiereSuivie) m.Suivi!).Vu >= _servis - 30000)) continue;
                 foreach (var m in t.Pour)
                 {
                     var s = (MatiereSuivie) m.Suivi!;
-                    (s.Couleur, s.Opacite, s.Demande, s.Etat, s.Rang) = (null, null, false, Etat.Rien, float.MaxValue);
-                    (m.Couleur, m.Opacite, m.Prete, m.Genre) = (null, null, false, Genre.Rien);
+                    (s.Couleur, s.Opacite, s.Deux, s.Trois, s.Masque, s.Demande, s.Etat, s.Rang) = (null, null, null, null, null, false, Etat.Rien, float.MaxValue);
+                    (m.Couleur, m.Opacite, m.Deux, m.Trois, m.Masque, m.Prete, m.Genre) = (null, null, null, null, null, false, Genre.Rien);
                 }
             }
             _moteur.Retirer(t.T);
@@ -408,6 +440,11 @@ public sealed class Chargeur : IDisposable
     {
         lock (s) { if (s.Etat != Etat.Rien) return; s.Etat = Etat.EnCours; }
         Matiere? j = null;
+        if (Silhouettes.Couleur(s.Chemin, out var teinte, out var genre))
+        {
+            _prets.Enqueue(() => { (s.M.Teinte, s.M.Genre, s.M.Prete, s.M.Vive) = (teinte, genre == '~' ? Genre.Transparent : Genre.Opaque, true, genre == '!'); s.Etat = Etat.La; (_change, _moteur.MatieresChangees) = (true, true); });
+            return;
+        }
         if (s.Chemin != "") try { j = _matieres.Lire(s.Chemin); } catch (Exception e) { Serilog.Log.Debug(e, "Matiere illisible : {Chemin}", s.Chemin); }
         _prets.Enqueue(() =>
         {
@@ -422,6 +459,12 @@ public sealed class Chargeur : IDisposable
                 if (j.Couleur != "") s.Couleur = Image(j.Couleur, taille, j.Motif is null, s, s.Rang);
                 if (j.Opacite != "" && (j.Opacite != j.Couleur || j.Canal != "a")) s.Opacite = Image(j.Opacite, taille, false, s, s.Rang);
                 if (m.Genre == Genre.Decoupe && j.Opacite == "") m.Genre = Genre.Opaque;
+                if (!s.Loin && j.Couches is { } l)
+                {
+                    if (l.Length > 0) s.Deux = Image(l[0].Couleur, taille, true, s, s.Rang + 5);
+                    if (l.Length > 1) s.Trois = Image(l[1].Couleur, taille, true, s, s.Rang + 5);
+                    if (j.Masque != "" && s.Opacite is null) s.Masque = Image(j.Masque, Math.Min(taille, 512), false, s, s.Rang + 5);
+                }
                 if (s.Couleur is not null || s.Opacite is not null) Vetir(m); // des textures deja la pour une autre matiere
             }
             s.Etat = Etat.La;
@@ -454,7 +497,7 @@ public sealed class Chargeur : IDisposable
     {
         if (m.Jeu is not { } j || m.Suivi is not MatiereSuivie s) return;
         if (s.Couleur is { Etat: not (Etat.La or Etat.Rate) } || s.Opacite is { Etat: not (Etat.La or Etat.Rate) }) return;
-        (m.Couleur, m.Opacite) = (s.Couleur?.T, s.Opacite?.T);
+        (m.Couleur, m.Opacite, m.Deux, m.Trois, m.Masque) = (s.Couleur?.T, s.Opacite?.T, s.Deux?.T, s.Trois?.T, s.Masque?.T); // les couches arrivent apres la premiere image
         // Sans son masque, une feuille serait un carre plein : mieux vaut ne pas la dessiner.
         if (m.Genre == Genre.Decoupe && (s.Opacite is { Etat: Etat.Rate } || s.Opacite is null && s.Couleur is { Etat: Etat.Rate })) m.Genre = Genre.Rien;
         m.AlphaDansCouleur = m.Couleur is not null && m.Genre != Genre.Opaque && m.Opacite is null && j.Opacite != "" && j.Canal == "a";
@@ -467,7 +510,7 @@ public sealed class Chargeur : IDisposable
 
     private static readonly Regex Mur = new(@"^(Collision_(Box|Capsule|Sphere|Cylinder)|InvisibleWall|BlockingVolume)", RegexOptions.IgnoreCase);
 
-    private static Instance Placer(FTransform t) => new()
+    internal static Instance Placer(FTransform t) => new()
     {
         P = new(t.Translation.X / 100, t.Translation.Z / 100, t.Translation.Y / 100),
         Q = new(t.Rotation.X, t.Rotation.Z, t.Rotation.Y, -t.Rotation.W),
@@ -494,7 +537,7 @@ public sealed class Chargeur : IDisposable
 
     private Modele Modele(string chemin) => _tous.GetOrAdd(chemin, c => new Modele(c));
 
-    private static int Famille(string nature) => nature switch { "vegetation" => 1, "roches" => 2, "eau" => 3, "aides" => Invisible, _ => 0 };
+    private static int Famille(string nature) => nature switch { "vivants" => 6, "vegetation" => 1, "roches" => 2, "eau" => 3, "aides" => Invisible, _ => 0 };
 
     private void Preparer(NiveauVif n)
     {
@@ -595,11 +638,34 @@ public sealed class Chargeur : IDisposable
         if (!_groupes.TryGetValue(cle, out var g)) _groupes[cle] = g = _moteur.NouveauGroupe(cle.Item1, habits, famille, false, bloque);
         return g;
     }
-    /// <summary>Volume d'un modele, en metres, dans les axes de la scene.</summary>
-    public (Vector3 Centre, Vector3 Demi)? Volume(string modele, Instance i)
+    private readonly ConcurrentDictionary<string, (Vector3 Bas, Vector3 Haut)?> _boites = new();
+    /// <summary>La boite exacte d'un modele, dans son repere, en metres. Lit le modele s'il le faut. null s'il n'a pas de geometrie.</summary>
+    public (Vector3 Bas, Vector3 Haut)? BoiteDe(string modele) => _boites.GetOrAdd(modele, c =>
     {
-        if (_jeu.Emprise(modele) is not { } e) return null;
-        var (c, d) = (new Vector3(e.Centre.X, e.Centre.Z, e.Centre.Y) / 100, new Vector3(e.Demi.X, e.Demi.Z, e.Demi.Y) / 100);
+        if (c.StartsWith('~')) return Silhouettes.Boite(c);
+        byte[] o; try { o = _modeles.Lire(c, 0); } catch (Exception e) { Serilog.Log.Debug(e, "Modele illisible : {Chemin}", c); return null; }
+        using var j = System.Text.Json.JsonDocument.Parse(o.AsMemory(4, BitConverter.ToInt32(o))); if (!j.RootElement.TryGetProperty("boite", out var b) || b.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
+        Vector3 V(int i) => new(b[i][0].GetSingle(), b[i][1].GetSingle(), b[i][2].GetSingle()); return (V(0), V(1));
+    });
+    /// <summary>Matieres d'origine d'un modele, emplacement par emplacement.</summary>
+    public List<(int I, string M)> MatieresDe(string modele) => [.. Lire(_modeles.Lire(modele, 0)).Parties.Where(p => p.Numero >= 0).GroupBy(p => p.Numero).Select(g => (g.Key, g.First().Matiere))];
+    /// <summary>Tout ce que le jeu pose autour de la camera, tel qu'on le voit.</summary>
+    public List<(string Cle, string Niveau)> Affiches()
+    {
+        var r = new List<(string, string)>(); var vus = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var n in _niveaux) foreach (var l in n.Lots) if (l.Pose) for (var i = 0; i < l.Noms.Length; i++) if (l.Noms[i].Morceau > -2 && l.Cles[l.De[i]].Famille != Invisible && !(_caches.TryGetValue(l.Niveau, out var c) && c.Contains(l.Noms[i].Cle)) && vus.Add(l.Noms[i].Cle)) r.Add((l.Noms[i].Cle, l.Niveau));
+        return r;
+    }
+    public static Vector3 Lineaire(Vector3 c) { static float L(float v) => v <= .04045f ? v / 12.92f : MathF.Pow((v + .055f) / 1.055f, 2.4f); return new(L(c.X), L(c.Y), L(c.Z)); }
+
+    /// <summary>Volume d'un modele, en metres, dans les axes de la scene.</summary>
+    public (Vector3 Centre, Vector3 Demi)? Volume(string modele, Instance i, bool exact = false)
+    {
+        Vector3 c, d;
+        if (exact) { if (BoiteDe(modele) is not { } b) return null; (c, d) = ((b.Bas + b.Haut) / 2, (b.Haut - b.Bas) / 2); }
+        else if (modele.StartsWith('~')) { var (bas, haut) = Silhouettes.Boite(modele); (c, d) = ((bas + haut) / 2, (haut - bas) / 2); }
+        else if (_jeu.Emprise(modele) is { } e) (c, d) = (new Vector3(e.Centre.X, e.Centre.Z, e.Centre.Y) / 100, new Vector3(e.Demi.X, e.Demi.Z, e.Demi.Y) / 100);
+        else return null;
         var m = Matrix4x4.CreateScale(i.E) * Matrix4x4.CreateFromQuaternion(i.Q);
         static Vector3 A(float x, float y, float z) => Vector3.Abs(new(x, y, z));
         return (Vector3.Transform(c, m) + i.P, A(m.M11, m.M12, m.M13) * d.X + A(m.M21, m.M22, m.M23) * d.Y + A(m.M31, m.M32, m.M33) * d.Z);
@@ -719,7 +785,7 @@ public sealed class Chargeur : IDisposable
     }
 
     /// <summary>Lit un modele au format garde en cache, commun aux deux versions.</summary>
-    private static Maillage Lire(byte[] o)
+    public static Maillage Lire(byte[] o)
     {
         var tete = BitConverter.ToInt32(o);
         using var j = JsonDocument.Parse(o.AsMemory(4, tete));
@@ -738,7 +804,9 @@ public sealed class Chargeur : IDisposable
         var u = uv ? System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(o.AsSpan(d + n * 16, n * 8)) : default;
         m.Sommets = new Sommet[n];
         for (var i = 0; i < n; i++) m.Sommets[i] = new Sommet { X = p[i * 3], Y = p[i * 3 + 1], Z = p[i * 3 + 2], Normale = normales[i], U = uv ? u[i * 2] : 0, V = uv ? u[i * 2 + 1] : 0 };
-        var q = d + n * (uv ? 24 : 16);
+        var q = d + n * (uv ? 24 : 16); m.Peint = r.TryGetProperty("peints", out var pe) && pe.GetBoolean();
+        if (m.Peint) { var c = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(o.AsSpan(q, n * 4)); for (var i = 0; i < n; i++) m.Sommets[i].Peinture = c[i]; q += n * 4; }
+        else for (var i = 0; i < n; i++) m.Sommets[i].Peinture = uint.MaxValue;
         m.Indices = new uint[ni];
         if (r.GetProperty("petits").GetBoolean()) { var s = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(o.AsSpan(q, ni * 2)); for (var i = 0; i < ni; i++) m.Indices[i] = s[i]; }
         else System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(o.AsSpan(q, ni * 4)).CopyTo(m.Indices);

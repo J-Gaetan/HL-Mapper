@@ -1,7 +1,7 @@
 // La carte complete, vue de loin : terrain, forets, villages et chateau, avec les copies allegees que le jeu a preparees.
 // Le detail charge autour de la camera prend leur place : elles sont percees a cet endroit.
 import * as THREE from 'three';
-import { O, api, matrice } from './commun.js';
+import { O, api, lireHabits, materiauxDe, matrice } from './commun.js';
 import { insister } from './flux.js';
 import * as M from './matieres.js';
 
@@ -11,7 +11,6 @@ const PRES = 700, MARGE = 120; // en dessous, on prend la copie fine du jeu ; au
 export function creerMonde(x) {
   const groupe = new THREE.Group(), origine = new THREE.Vector3(); groupe.visible = false; x.scene.add(groupe);
   let carres = [], modeles = [], habits = [], lu = null, faits = 0, total = 0; // un carre : { boite, 1: niveaux fins, 2: niveaux legers, montre }
-  const lireHabits = (h) => new Map(h < 0 ? [] : habits[h].split('|').filter(Boolean).map((k) => { const i = k.indexOf('='); return [+k.slice(0, i), k.slice(i + 1)]; }));
 
   /** Range les niveaux par carre : un carre legere disparait quand sa version fine est prete. */
   function ranger(r) {
@@ -50,7 +49,7 @@ export function creerMonde(x) {
       try {
         const f = await insister(() => x.forme(modeles[l[0].m], d)); if (!f.geo || c.etat[d] !== e) return;
         const im = new THREE.InstancedMesh(f.geo, M.vide, l.length); l.forEach((o, i) => im.setMatrixAt(i, matrice(o.t).premultiply(delta)));
-        im.matrixAutoUpdate = false; im.raycast = () => {}; im.userData = { sections: f.sections, habits: lireHabits(l[0].h), f, parure: !c.uni && /_LOD2_(Merged|Baked)/i.test(modeles[l[0].m]) }; im.computeBoundingSphere(); habiller(im); g.add(im); x.actif(200);
+        im.matrixAutoUpdate = false; im.raycast = () => {}; im.userData = { sections: f.sections, habits: lireHabits(l[0].h < 0 ? '' : habits[l[0].h]), f, parure: !c.uni && /_LOD2_(Merged|Baked)/i.test(modeles[l[0].m]) }; im.computeBoundingSphere(); habiller(im); g.add(im); x.actif(200);
       } catch { e.rates++; if (/Landscape/.test(modeles[l[0].m])) e.troue = true; } finally { faits++; }
     })).then(() => { if (c.etat[d] === e) { e.pret = !e.troue && e.rates * 5 <= par.size; choisir(c); } });
     return e.fini;
@@ -69,7 +68,7 @@ export function creerMonde(x) {
   /** Tout le monde ouvert, le plus proche d'abord. */
   function ouvrir() {
     lu ??= (async () => {
-      const r = await lirePlans(); await M.assurer([...new Set(r.habits.flatMap((h) => h.split('|').map((k) => k.slice(k.indexOf('=') + 1))).filter(Boolean))].slice(0, 2000)).catch(() => {});
+      const r = await lirePlans(); await M.assurer([...new Set(r.habits.flatMap((h) => materiauxDe(lireHabits(h))))].slice(0, 2000)).catch(() => {});
       origine.copy(O);
       const l = carres.map((c) => [distance(c), c]).sort((a, b) => a[0] - b[0]);
       await Promise.all(l.map(([, c]) => charger(c, 2)));

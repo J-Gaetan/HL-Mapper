@@ -77,7 +77,7 @@ public sealed class Zone(Jeu jeu, Repertoire rep)
     private static readonly Regex Vegetation = new(@"/(Plants?|Trees?|Foliage|Grass|Flowers?|GroundCover|Moss_Fungus|Ivy|Bushes|Shrubs?|Hedges?|CrosshatchImposters)/|_(Tree|Bush|Shrub|Ivy|Grass|Fern|Leaf|Leaves|Hedge|Moss|Flower)", RegexOptions.IgnoreCase);
     private static readonly Regex Roches = new(@"/(Rocks?|Cliffs?|Coast|RiverBanks|Boulders?)/|_(Rock|Cliff|Boulder|RiverBank)", RegexOptions.IgnoreCase);
     private static readonly Regex Eau = new(@"/(Water|Rivers?|Lakes?)/|SM_(Water|River(?!Bank)|Lake|Ocean)", RegexOptions.IgnoreCase);
-    private static readonly Regex Aides = new(@"_COL(_|\.|$)|collision|_BLK|blockout|/EditorMeshes/|/Tech/|shadow_?(caster|box)|(light|sun)_?blocker|SM_Volume_", RegexOptions.IgnoreCase);
+    private static readonly Regex Aides = new(@"_COL(_|\.|$)|collision|_BLK|blockout|/EditorMeshes/|/Tech/|shadow_?(caster|box)|(light|sun)_?blocker|SM_Volume_|SM_(Free(Standing|Sitting)|HighLedge|BallToss)_\d|_NoProp|_PoseProp", RegexOptions.IgnoreCase);
     private static readonly Regex Eclairage = new(@"^[^:]*_Light(ing|s)?(_\d+)?:", RegexOptions.IgnoreCase); // les formes simples d'un niveau de lumieres arretent la lumiere derriere les murs
 
     /// <summary>Famille d'affichage d'un element place.</summary>

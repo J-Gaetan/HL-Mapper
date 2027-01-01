@@ -71,6 +71,7 @@ public sealed unsafe class Panneaux
         const uint papier = 0x16191c, carte = 0x1c2023, leve = 0x272c31, champ = 0x121517, trait = 0x31373d, vif = 0xdd9a45, vif2 = 0x3a2f20;
         C(ImGuiCol.Text, 0xe4e7e9); C(ImGuiCol.TextDisabled, 0x98a1a8); C(ImGuiCol.WindowBg, papier, .96f); C(ImGuiCol.ChildBg, carte); C(ImGuiCol.PopupBg, carte, .98f);
         C(ImGuiCol.Border, trait); C(ImGuiCol.FrameBg, champ); C(ImGuiCol.FrameBgHovered, leve); C(ImGuiCol.FrameBgActive, leve);
+        ImGui.GetStyle().Colors[(int) ImGuiCol.ModalWindowDimBg] = new(0, 0, 0, .45f);
         C(ImGuiCol.TitleBg, carte); C(ImGuiCol.TitleBgActive, carte); C(ImGuiCol.TitleBgCollapsed, carte); C(ImGuiCol.ScrollbarBg, champ, 0); C(ImGuiCol.ScrollbarGrab, trait); C(ImGuiCol.ScrollbarGrabHovered, 0x4a525a); C(ImGuiCol.ScrollbarGrabActive, 0x4a525a);
         C(ImGuiCol.CheckMark, vif); C(ImGuiCol.SliderGrab, vif); C(ImGuiCol.SliderGrabActive, 0xf0b060); C(ImGuiCol.Button, leve); C(ImGuiCol.ButtonHovered, 0x343b42); C(ImGuiCol.ButtonActive, vif2);
         C(ImGuiCol.Header, vif2); C(ImGuiCol.HeaderHovered, leve); C(ImGuiCol.HeaderActive, vif2); C(ImGuiCol.Separator, trait); C(ImGuiCol.PlotHistogram, vif); C(ImGuiCol.NavCursor, vif); C(ImGuiCol.Tab, papier, 0); C(ImGuiCol.TabHovered, leve); C(ImGuiCol.TabSelected, vif2); C(ImGuiCol.TabSelectedOverline, vif); C(ImGuiCol.TabDimmed, papier, 0); C(ImGuiCol.TabDimmedSelected, vif2); C(ImGuiCol.TabDimmedSelectedOverline, vif); C(ImGuiCol.TextSelectedBg, vif, .35f);

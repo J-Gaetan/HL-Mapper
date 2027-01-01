@@ -108,8 +108,8 @@ public static class Niveau
         for (var i = 0; i < paquet.ExportMapLength; i++)
         {
             var o = new FPackageIndex(paquet, i + 1).ResolvedObject;
-            if (o?.Outer is not { ExportIndex: >= 0 } parent || o.GetObjectType() is not { } type) continue;
-            if (!typeof(USceneComponent).IsAssignableFrom(type)) continue;
+            if (o?.Outer is not { ExportIndex: >= 0 } parent) continue;
+            if (!Saisons.Est(o.Class?.Name.Text ?? "") && (o.GetObjectType() is not { } type || !typeof(USceneComponent).IsAssignableFrom(type))) continue;
             if (!d.TryGetValue(parent.ExportIndex, out var liste)) d[parent.ExportIndex] = liste = [];
             liste.Add(i);
         }
@@ -133,12 +133,14 @@ public static class Niveau
         var cle = $"{niveau}:{acteur.Name}";
         var classe = pointeur.ResolvedObject?.Class?.Name.Text ?? acteur.ExportType;
         var composants = new List<(USceneComponent C, int Numero)> { (racine, racinePtr.ResolvedObject?.ExportIndex ?? -1) };
+        Dictionary<int, UObject>? saisons = null;
         foreach (var i in enfants.GetValueOrDefault(pointeur.ResolvedObject?.ExportIndex ?? -1, []))
         {
             var paquet = pointeur.ResolvedObject!.Package;
             try
             {
                 if (paquet.ExportsLazy[i].Value is USceneComponent c && !ReferenceEquals(c, racine)) composants.Add((c, i));
+                else if (paquet.ExportsLazy[i].Value is { } autre && Saisons.Est(autre.ExportType)) (saisons ??= [])[Saisons.Porteur(autre)] = autre;
             }
             catch (Exception e)
             {
@@ -160,7 +162,7 @@ public static class Niveau
             if (c is USkinnedMeshComponent && Peau(c) is { } peau)
             {
                 // Personnages, tentures, objets animes : affiches dans leur pose de base.
-                var vu = montre && c.GetOrDefault("bVisible", true) && !c.GetOrDefault("bHiddenInGame", false);
+                var vu = montre && Montre(c);
                 var p = new Piece(cle, acteur.Name, classe, Jeu.CheminAsset(peau), monde, "", vu, HabitsDe(c), false);
                 if (ReferenceEquals(c, racine)) principal = p; else sortie.Morceaux.Add(p with { Cle = "", Parent = cle, Ancre = ancre });
                 continue;
@@ -171,12 +173,18 @@ public static class Niveau
                 continue;
             }
             var chemin = Jeu.CheminAsset(mesh);
-            var visible = montre && sm.GetOrDefault("bVisible", true) && !sm.GetOrDefault("bHiddenInGame", false);
-            var habits = HabitsDe(sm);
+            var visible = montre && Montre(sm);
+            var habits = Tableaux.Habiller(acteur, mesh, HabitsDe(sm)) is var h && Peinture(sm) is { Length: > 0 } peint ? (h == "" ? "" : h + "|") + "*=#" + peint : h;
+            if (saisons?.GetValueOrDefault(numero) is { } saison)
+            {
+                (chemin, habits) = Saisons.Appliquer(saison, chemin, habits);
+                if (chemin == "") (chemin, visible) = (Jeu.CheminAsset(mesh), false);
+            }
             var bloque = !sm.TryGetValue(out FStructFallback corps, "BodyInstance") || Collisions.Bloque(corps);
             if (c is USplineMeshComponent courbe)
             {
-                sortie.Courbes.Add(new Courbe(fichier, courbe.GetPathName(), numero, acteur.Name, monde, habits));
+                // Le trace des routes est garde dans le jeu sous forme de rubans caches : un outil de ses auteurs, qu'on n'y voit jamais.
+                if (visible) sortie.Courbes.Add(new Courbe(fichier, courbe.GetPathName(), numero, acteur.Name, monde, habits));
                 if (ReferenceEquals(c, racine)) principal = new Piece(cle, acteur.Name, classe, "", monde);
                 continue;
             }
@@ -185,7 +193,7 @@ public static class Niveau
                 instancie = true;
                 var instances = ism.GetInstances();
                 for (var i = 0; i < instances.Length; i++)
-                    sortie.Objets.Add(new Piece($"{cle}.{c.Name}#{i}", acteur.Name, classe, chemin, Fois(Instance(instances[i]), monde), "", visible, habits, bloque));
+                    sortie.Objets.Add(new Piece($"{cle}.{c.Name}#{i}", acteur.Name, classe, chemin, Copie(instances[i], monde), "", visible, habits, bloque));
             }
             else if (ReferenceEquals(c, racine)) principal = new Piece(cle, acteur.Name, classe, chemin, monde, "", visible, habits, bloque);
             else sortie.Morceaux.Add(new Piece("", acteur.Name, classe, chemin, monde, cle, visible, habits, bloque) { Ancre = ancre });
@@ -194,7 +202,18 @@ public static class Niveau
         if (principal is not null && !instancie) sortie.Objets.Add(principal);
     }
 
+    /// <summary>Le jeu dessine-t-il cette piece ? Certaines ne servent qu'a faire de l'ombre, a cacher ce qui est derriere ou a bloquer le passage.</summary>
+    private static bool Montre(USceneComponent c) => c.GetOrDefault("bVisible", true) && !c.GetOrDefault("bHiddenInGame", false) && c.GetOrDefault("bRenderInMainPass", true);
+
     private static FPackageIndex? Peau(USceneComponent c) => c.TryGetValue(out FPackageIndex m, "SkeletalMesh", "SkinnedAsset") && !m.IsNull ? m : null;
+
+    /// <summary>Un objet peut etre repeint a sa place : on en garde la couleur moyenne, un chiffre de 0 a F pour rouge, vert, bleu et alpha.</summary>
+    private static string Peinture(UStaticMeshComponent c)
+    {
+        if (c.LODData is not { Length: > 0 } l || l[0].OverrideVertexColors is not { Data.Length: > 0 } p) return "";
+        long r = 0, v = 0, b = 0, a = 0; foreach (var x in p.Data) { r += x.R; v += x.G; b += x.B; a += x.A; }
+        string C(long s) => ((int) Math.Round(s / 17.0 / p.Data.Length)).ToString("X"); return C(r) + C(v) + C(b) + C(a);
+    }
 
     private static string HabitsDe(USceneComponent c) => !c.TryGetValue(out FPackageIndex?[] m, "OverrideMaterials") ? ""
         : string.Join('|', m.Select((x, i) => x is { IsNull: false } && Materiau(x) is { Length: > 0 } p ? $"{i}={p}" : "").Where(t => t != ""));
@@ -207,18 +226,22 @@ public static class Niveau
         c.TryGetValue(out FPackageIndex m, "StaticMesh") && !m.IsNull ? m : null;
 
     /// <summary>Position dans le niveau. Chaque propriete est cherchee a part : une seule peut etre redefinie.</summary>
-    public static FTransform EnMonde(USceneComponent composant)
+    /// L'ordre compte : le jeu place d'abord le parent, puis l'enfant dedans. L'inverse deplace les pieces des que le parent est etire dans un seul sens.
+    public static FTransform EnMonde(UObject composant) => EnMonde(composant, 0);
+
+    private static FTransform EnMonde(UObject c, int profondeur)
     {
-        var total = Relatif(composant);
-        UObject? c = composant;
-        for (var garde = 0; garde < 64; garde++)
-        {
-            // Le parent peut etre d'une classe propre au jeu, que la bibliotheque ne connait pas : il a quand meme une position.
-            c = c.TryGetValue(out FPackageIndex parent, "AttachParent") && !parent.IsNull ? parent.Load() : null;
-            if (c is null) break;
-            total = Fois(total, Relatif(c));
-        }
-        return total;
+        var ici = Relatif(c);
+        // Le parent peut etre d'une classe propre au jeu, que la bibliotheque ne connait pas : il a quand meme une position.
+        if (profondeur > 64 || !c.TryGetValue(out FPackageIndex lien, "AttachParent") || lien.IsNull || lien.Load() is not { } parent) return ici;
+        var dehors = EnMonde(parent, profondeur + 1);
+        if (c.TryGetValue(out FName prise, "AttachSocketName") && !prise.IsNone && Accroches.Trouver(parent, prise.Text) is { } p) dehors = Fois(p, dehors);
+        var monde = Fois(ici, dehors);
+        // Une piece peut ignorer une partie de ce que fait son parent.
+        if (c.GetOrDefault("bAbsoluteLocation", false)) monde.Translation = ici.Translation;
+        if (c.GetOrDefault("bAbsoluteRotation", false)) monde.Rotation = ici.Rotation;
+        if (c.GetOrDefault("bAbsoluteScale", false)) monde.Scale3D = ici.Scale3D;
+        return monde;
     }
 
     private static FTransform Relatif(UObject c) => new(
@@ -230,9 +253,24 @@ public static class Niveau
     {
         enfant.Rotation = Norme(enfant.Rotation);
         parent.Rotation = Norme(parent.Rotation);
-        // Le produit de la bibliotheque est imprecis des qu'une echelle est negative : on passe alors par les matrices.
-        return Miroir(enfant.Scale3D) || Miroir(parent.Scale3D)
-            ? DepuisMatrice(enfant.ToMatrixWithScale() * parent.ToMatrixWithScale()) : enfant * parent;
+        if (!Miroir(enfant.Scale3D) && !Miroir(parent.Scale3D)) return enfant * parent;
+        // Avec une echelle negative, le jeu passe par les matrices, et garde comme echelle le simple produit des deux.
+        var (e, m) = (enfant.Scale3D * parent.Scale3D, enfant.ToMatrixWithScale() * parent.ToMatrixWithScale());
+        return new FTransform(Orientation(m, e), new FVector(m.M30, m.M31, m.M32), e);
+    }
+
+    /// <summary>Rotation contenue dans une matrice, chaque axe etant remis dans le sens de cette echelle.</summary>
+    private static FQuat Orientation(FMatrix m, FVector signes)
+    {
+        double[][] a = [[m.M00, m.M01, m.M02], [m.M10, m.M11, m.M12], [m.M20, m.M21, m.M22]];
+        for (var i = 0; i < 3; i++)
+        {
+            var n = Math.Sqrt(a[i][0] * a[i][0] + a[i][1] * a[i][1] + a[i][2] * a[i][2]);
+            if (n < 1e-8) return FQuat.Identity;
+            if ((i == 0 ? signes.X : i == 1 ? signes.Y : signes.Z) < 0) n = -n;
+            for (var j = 0; j < 3; j++) a[i][j] /= n;
+        }
+        return Quaternion(a);
     }
 
     /// <summary>Le Normalize() de la bibliotheque est une approximation, visible sur un grand modele.</summary>
@@ -251,6 +289,14 @@ public static class Niveau
     private static FTransform Instance(FInstancedStaticMeshInstanceData i) =>
         MatriceInstance.GetValue(i) is FMatrix m ? DepuisMatrice(m) : i.TransformData;
 
+    /// <summary>Une copie dans un groupe etire : le jeu multiplie les matrices telles quelles, sans les decomposer d'abord.</summary>
+    private static FTransform Copie(FInstancedStaticMeshInstanceData i, FTransform groupe)
+    {
+        var e = groupe.Scale3D;
+        return e.X == e.Y && e.Y == e.Z && e.X > 0 || MatriceInstance.GetValue(i) is not FMatrix m ? Fois(Instance(i), groupe)
+            : DepuisMatrice(m * (groupe with { Rotation = Norme(groupe.Rotation) }).ToMatrixWithScale());
+    }
+
     /// <summary>Decompose une matrice Unreal (axes en lignes) en position, rotation et echelle.</summary>
     public static FTransform DepuisMatrice(FMatrix m)
     {
@@ -264,6 +310,11 @@ public static class Niveau
             e[0] = -e[0];
             for (var j = 0; j < 3; j++) a[0][j] = -a[0][j];
         }
+        return new FTransform(Quaternion(a), new FVector(m.M30, m.M31, m.M32), new FVector((float) e[0], (float) e[1], (float) e[2]));
+    }
+
+    private static FQuat Quaternion(double[][] a)
+    {
         double x, y, z, w;
         var trace = a[0][0] + a[1][1] + a[2][2];
         if (trace > 0)
@@ -286,7 +337,7 @@ public static class Niveau
             var s = Math.Sqrt(1 + a[2][2] - a[0][0] - a[1][1]) * 2;
             (w, x, y, z) = ((a[0][1] - a[1][0]) / s, (a[0][2] + a[2][0]) / s, (a[1][2] + a[2][1]) / s, s / 4);
         }
-        return new FTransform(Norme(new FQuat((float) x, (float) y, (float) z, (float) w)), new FVector(m.M30, m.M31, m.M32), new FVector((float) e[0], (float) e[1], (float) e[2]));
+        return Norme(new FQuat((float) x, (float) y, (float) z, (float) w));
     }
 
     /// <summary>Boite englobante du modele, en cm locaux.</summary>

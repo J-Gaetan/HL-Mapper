@@ -19,11 +19,12 @@ public sealed class Jeu : IDisposable
     public readonly Coffre CoffreNiveaux, CoffreModeles, CoffreMatieres;
     private readonly Coffre _coffreEmprises;
     public readonly DefaultFileProvider Fichiers;
+    public readonly string DossierPaks;
     public readonly string Signature, SignatureNiveaux; // la seconde change quand la lecture des niveaux change : les modeles deja convertis restent valables
 
     public Jeu(Reglages r)
     {
-        var paks = r.DossierPaks();
+        var paks = DossierPaks = r.DossierPaks();
         if (!Enum.TryParse<EGame>(r.Version, out var version)) throw new Probleme($"Version inconnue : {r.Version}");
         // Classes propres au jeu : ce sont des composants places comme les autres.
         foreach (var c in new[] { "AkComponent", "AkPortalComponent", "AkRoomComponent", "WorldFXAudioComponent", "WorldFXComponent", "WorldFXPresetComponent", "PathComponent", "StationComponent", "AvaInsideVolumeComponent" })
@@ -46,6 +47,7 @@ public sealed class Jeu : IDisposable
             if (!File.Exists(r.Mappings)) throw new Probleme($"Fichier de mappings introuvable : {r.Mappings}");
             Fichiers.MappingsContainer = new FileUsmapTypeMappingsProvider(r.Mappings);
         }
+        Fichiers.ReadShaderMaps = true; // dit quels reglages un materiau emploie vraiment
         Fichiers.Initialize();
         if (r.CleAes != "") Fichiers.SubmitKey(new FGuid(), new FAesKey(r.CleAes));
         else Fichiers.Mount();
@@ -59,8 +61,8 @@ public sealed class Jeu : IDisposable
         Empreintes = Fichiers.Files.Values.AsParallel().Where(f => f.Extension.Equals("uasset", StringComparison.OrdinalIgnoreCase))
             .Select(f => CheminDuJeu(f.PathWithoutExtension) + "." + f.NameWithoutExtension).GroupBy(Empreinte).ToDictionary(g => g.Key, g => g.First());
         var jeu = $"{r.Version}|{tailles.Aggregate(17L, (h, f) => unchecked(h * 31 + f.Length)):x}";
-        (Signature, SignatureNiveaux) = ($"v4|{jeu}", $"v6|{jeu}");
-        Coffre Ranger(string nom) => new(Path.Combine(r.Sortie, "cache", nom + ".coffre"), nom == "niveaux" ? SignatureNiveaux : Signature);
+        (Signature, SignatureNiveaux) = ($"v4|{jeu}", $"v7|{jeu}");
+        Coffre Ranger(string nom) => new(Path.Combine(r.Sortie, "cache", nom + ".coffre"), nom switch { "niveaux" => SignatureNiveaux, "modeles" => "5|" + Signature, _ => Signature });
         (CoffreNiveaux, CoffreModeles, CoffreMatieres, _coffreEmprises) = (Ranger("niveaux"), Ranger("modeles"), Ranger("materiaux"), Ranger("emprises"));
     }
 

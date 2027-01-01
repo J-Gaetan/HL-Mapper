@@ -1,6 +1,7 @@
 # Fabrique par construire.mjs
 /livraison/
 /src/web/app.js
+/src/web/catalogue.json
 /src/web/index.html
 /src/web/ouvrier.js
 /src/bin/
