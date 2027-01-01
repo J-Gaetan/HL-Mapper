@@ -13,7 +13,7 @@ public sealed unsafe partial class Application
 
     private void OuvrirFichiers(string? modele)
     {
-        (_fichiersOuverts, _fichiersNeufs) = (true, true); if (modele is null) return;
+        if (modele is not null && Perso.Est(modele)) throw new Probleme("C'est un modèle à toi : il n'est pas dans les fichiers du jeu, mais dans sortie\\mes-modeles."); (_fichiersOuverts, _fichiersNeufs) = (true, true); if (modele is null) return;
         var c = modele.Split('.')[0]; (_dossier, _dossierLu, _qFichier, _qLu) = (c[..c.LastIndexOf('/')], "?", "", ""); LireFichier(new FichierVu(Atelier.NomDe(modele), c, "uasset", 0));
     }
     private void LireDossier(JsonObject r) { _sousDossiers = [.. (r["dossiers"] as JsonArray ?? []).Select(x => x!.GetValue<string>())]; _fichiers = [.. r.L("fichiers").Select(f => new FichierVu(f.S("nom"), f.S("chemin"), f.S("ext"), (long) f.D("taille")))]; _totalFichiers = (int) r.D("total"); }

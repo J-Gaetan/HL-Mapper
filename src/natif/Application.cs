@@ -147,7 +147,7 @@ public sealed unsafe partial class Application(Reglages r, Func<Jeu> ouvrir)
                     var essai = _moteur.Chronometrer();
                     File.WriteAllText(photo + ".couts", _moteur.Couts());
                     File.WriteAllText(photo + ".rates", _chargeur?.Bilan() ?? "");
-                    File.WriteAllText(photo + ".txt", FormattableString.Invariant($"{photo} : {t - debutPhoto:0.0} s, images {1000 / Math.Max(.01, _images.TakeLast(20).Average()):0.0}/s, processeur {_msProcesseur:0.0} ms, carte {_moteur.MsGpu:0.0} ms, objets {_moteur.ObjetsPoses}, groupes {_moteur.Groupes.Count}, commandes {_moteur.CommandesVues}, appels {_moteur.Appels}, triangles {_moteur.Triangles}, geometrie {_moteur.OctetsGeometrie >> 20} Mo, textures {_moteur.OctetsTextures >> 20} Mo, lots {_chargeur?.LotsPoses}/{_chargeur?.LotsVoulus}, attente {_chargeur?.Attente}, rates {_chargeur?.Rates}, lointain {_chargeur?.CarresFaits}/{_chargeur?.CarresTotal}, rangement {_moteur.MsRangement:0.0} ms au pire, pose {_msAvancer:0.0} ms au pire, {_moteur.CommandesTotal} commandes en tout, rangement seul {essai:0.0} ms"));
+                    File.WriteAllText(photo + ".txt", FormattableString.Invariant($"{photo} : {t - debutPhoto:0.0} s, images {1000 / Math.Max(.01, _images.TakeLast(20).Average()):0.0}/s, processeur {_msProcesseur:0.0} ms, carte {_moteur.MsGpu:0.0} ms, objets {_moteur.ObjetsPoses}, groupes {_moteur.Groupes.Count}, commandes {_moteur.CommandesVues}, appels {_moteur.Appels}, triangles {_moteur.Triangles}, geometrie {_moteur.OctetsGeometrie >> 20} Mo, textures {_moteur.OctetsTextures >> 20} Mo sur {_moteur.OctetsImages >> 20} prises, serre {_chargeur?.Serre}, lots {_chargeur?.LotsPoses}/{_chargeur?.LotsVoulus}, attente {_chargeur?.Attente}, rates {_chargeur?.Rates}, lointain {_chargeur?.CarresFaits}/{_chargeur?.CarresTotal}, rangement {_moteur.MsRangement:0.0} ms au pire, pose {_msAvancer:0.0} ms au pire, {_moteur.CommandesTotal} commandes en tout, rangement seul {essai:0.0} ms"));
                     break;
                 }
             }
@@ -187,6 +187,10 @@ public sealed unsafe partial class Application(Reglages r, Func<Jeu> ouvrir)
         var v = stackalloc int[4]; Gl.GetIntegerv(0x87FC, v); return v[0] / 1024;
     }
 
+    /// <summary>Ce qui reste libre sur la carte graphique, en Mo, le jeu et les autres programmes compris. -1 si le pilote ne le dit pas.</summary>
+    internal static int MemoireLibre() => (_nvx ??= Gl.Extensions().Contains("GL_NVX_gpu_memory_info") && Gl.Texte(0x1F00).Contains("NVIDIA")) ? Gl.Entier(0x9049) / 1024 : -1;
+    private static bool? _nvx;
+
     private void OuvrirFenetre(int l, int h, bool agrandie)
     {
         if (!OperatingSystem.IsWindows())
@@ -198,6 +202,7 @@ public sealed unsafe partial class Application(Reglages r, Func<Jeu> ouvrir)
         Glfw.glfwWindowHint(0x20008, agrandie ? 1 : 0);
         _f = Glfw.glfwCreateWindow(l, h, "Atelier de carte", 0, 0);
         if (_f == 0) { byte* m; Glfw.glfwGetError(&m); throw new Probleme($"Ta carte graphique ou son pilote ne propose pas OpenGL 4.6. Mets le pilote a jour, ou garde Atelier-de-carte.bat. ({Marshal.PtrToStringUTF8((nint) m)})"); }
+        Glfw.glfwSetDropCallback(_f, &Lacher);
         if (OperatingSystem.IsWindows()) { var oui = 1; _ = DwmSetWindowAttribute(Glfw.glfwGetWin32Window(_f), 20, &oui, 4); } // barre de titre sombre, comme le reste
         Glfw.glfwMakeContextCurrent(_f);
         Gl.Charger(Glfw.glfwGetProcAddress);

@@ -43,11 +43,11 @@ export function preparer(r) {
 export const formatsConnus = () => Object.keys(formats);
 
 const textures = new Map(); // "chemin|couleur" -> promesse de texture
-function texture(chemin, enCouleur, q = qualite) {
+export function texture(chemin, enCouleur, q = qualite) {
   const cle = `${chemin}|${enCouleur}|${q}`;
   if (!textures.has(cle)) {
     const p = (async () => {
-      let octets = await demander(`t${q}|${chemin}`).catch((e) => { if (e.abandon) throw e; return null; }), t;
+      let octets = /^\/Perso\//i.test(chemin) ? null : await demander(`t${q}|${chemin}`).catch((e) => { if (e.abandon) throw e; return null; }), t;
       if (octets) {
         const [j, debut] = deballer(octets);
         if (formats[j.format] === undefined) octets = null;
@@ -115,7 +115,7 @@ export const lointaine = (chemin) => texturee(chemin, 256, undefined, true);
 /** Ajoute les autres images d'un materiau : mousse, salissure, seconde brique. Elles arrivent apres la premiere, sans recompiler. */
 const origine = { v: new THREE.Vector3(), get value() { return this.v.set(O.x / 100, O.z / 100, O.y / 100); } }; // la scene est recentree ou l'on est : les images projetees, elles, ne bougent pas
 function melanger(m, d, prendre, encore) {
-  const l = d.couches ?? [], peinte = l.some((c) => c.poids.some(Boolean)), V = () => [new THREE.Vector4(), new THREE.Vector4()];
+  const l = d.couches ?? [], peinte = !!d.allee || l.some((c) => c.poids.some(Boolean)), V = () => [new THREE.Vector4(), new THREE.Vector4()];
   const u = { origine, deux: { value: null }, trois: { value: null }, dosages: { value: null }, poids: { value: V() }, dose: { value: V() }, regle: { value: V() }, teintes: { value: V() }, place: { value: V() }, suite: { value: new THREE.Vector4(0, d.echelleMasque ?? 1, d.monde ?? 0, d.serre ?? 0.57) } };
   m.userData.images = [];
   const masque = d.masque && !d.opacite ? prendre(d.masque, false).then((t) => { u.dosages.value = t; m.userData.images.push(t); return true; }).catch(() => false) : Promise.resolve(false);
@@ -126,7 +126,7 @@ function melanger(m, d, prendre, encore) {
     } catch (e) { if (!e.abandon) console.warn(c.couleur, e.message); }
   });
   return {
-    cle: `couches${peinte ? 'p' : ''}${d.masque && !d.opacite ? d.canalMasque : ''}${d.monde ? 'm' : ''}`,
+    cle: `couches${d.allee ? `a${d.opacite ? 'o' : ''}` : ''}${peinte ? 'p' : ''}${d.masque && !d.opacite ? d.canalMasque : ''}${d.monde ? 'm' : ''}`,
     poser(s) {
       Object.assign(s.uniforms, u);
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vLieu; varying vec3 vFace; ${peinte ? 'attribute vec4 peinture; varying vec4 vPeinture;' : ''}`).replace('#include <project_vertex>', `#include <project_vertex>
@@ -146,11 +146,12 @@ function melanger(m, d, prendre, encore) {
           vec3 v = place[ i ].y > 0.0 ? projeter( t, n, place[ i ].y ) : texture2D( t, vMapUv * place[ i ].x ).rgb; float face = abs( dot( n, normalize( cameraPosition - vLieu ) ) );
           v = max( mix( v, vec3( dot( v, vec3( 0.3, 0.59, 0.11 ) ) ), teintes[ i ].w ), 0.0 ) * teintes[ i ].rgb * max( 1.0 - place[ i ].z * face + place[ i ].w * pow( 1.0 - face, 6.0 ), 0.0 );
           return mix( c, min( v, 1.0 ), k );
-        }`).replace('#include <alphamap_fragment>', `vec3 versDehors = normalize( vFace );
+        }`).replace('#include <color_fragment>', `vec3 versDehors = normalize( vFace );
         ${d.monde ? `diffuseColor.rgb = min( diffuse * max( projeter( map, versDehors, suite.z ), 0.0 ), 1.0 );` : ''}
         float part = ${d.masque && !d.opacite ? `texture2D( dosages, vMapUv * suite.y ).${d.canalMasque}` : '0.0'};
         ${l.length ? 'diffuseColor.rgb = couche( diffuseColor.rgb, deux, 0, part, versDehors );' : ''}${l.length > 1 ? ' diffuseColor.rgb = couche( diffuseColor.rgb, trois, 1, part, versDehors );' : ''}
-        #include <alphamap_fragment>`);
+        #include <color_fragment>`);
+      if (d.allee) s.fragmentShader = s.fragmentShader.replace('#include <alphatest_fragment>', `${d.opacite ? 'diffuseColor.a = smoothstep( 0.08, 0.5, diffuseColor.a );' : ''} diffuseColor.a *= smoothstep( 0.0, 0.22, min( vMapUv.x, 1.0 - vMapUv.x ) ) * vPeinture.r;\n#include <alphatest_fragment>`); // chemin imprime dans le sol : il s'efface sur ses bords et a ses deux bouts
     },
   };
 }
@@ -192,7 +193,7 @@ export function texturee(chemin, q = qualite, prete, loin) {
       m.alphaMap = masque;
       retouches.push(['#include <alphamap_fragment>', `diffuseColor.a *= ${d.inverse ? '1.0 - ' : ''}texture2D( alphaMap, vAlphaMapUv * ${fois} ).${d.canal};`]);
     }
-    const mele = !loin && couleur && !d.motif && !d.gris && !d.iris && !d.cadre && (d.couches || d.monde) ? melanger(m, d, prendre, () => texturees.get(cle) === m) : null;
+    const mele = !loin && couleur && !d.motif && !d.gris && !d.iris && !d.cadre && (d.couches || d.monde || d.allee) ? melanger(m, d, prendre, () => texturees.get(cle) === m) : null;
     if (retouches.length || mele) {
       m.onBeforeCompile = (s) => { for (const [a, b] of retouches) s.fragmentShader = s.fragmentShader.replace(a, b); mele?.poser(s); if (loin) eloigner(s); };
       const cle = (loin ? 'loin' : '') + retouches.map((r) => r[1]).join() + (mele?.cle ?? ''); m.customProgramCacheKey = () => cle;
@@ -215,11 +216,11 @@ export function oublierTextures() {
   textures.clear(); texturees.clear();
 }
 /** Libere ce que rien n'affiche, le plus ancien d'abord, des que les textures depassent la place prevue. */
-export function menage(utiles, place = 900e6) {
+export function menage(utiles, place = 900e6, autres = []) {
   let total = 0; for (const p of textures.values()) total += p.t?.poids || 0;
   if (total < place && texturees.size < 6000) return;
   for (const [k, m] of texturees) if (!utiles.has(m)) { m.dispose(); texturees.delete(k); }
-  const vues = new Set(); for (const m of texturees.values()) { vues.add(m.map); vues.add(m.alphaMap); for (const t of m.userData.images ?? []) vues.add(t); }
+  const vues = new Set(autres); for (const m of texturees.values()) { vues.add(m.map); vues.add(m.alphaMap); for (const t of m.userData.images ?? []) vues.add(t); }
   for (const [k, p] of textures) { if (total < place * 0.6) break; if (p.t && !vues.has(p.t)) { total -= p.t.poids; p.t.dispose(); textures.delete(k); } }
 }
 export const compte = () => [texturees.size, textures.size];

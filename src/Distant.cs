@@ -105,19 +105,28 @@ public sealed class Distant
     public void Reprendre(string nom, string local)
     {
         foreach (var d in new[] { "server", "client" }) Directory.CreateDirectory(Path.Combine(local, d));
-        string[] fichiers = ["package.json", "config.json", "server/main.js", "client/main.js"];
+        string[] fichiers = ["package.json", "config.json", "modeles.json", "server/main.js", "client/main.js"];
         foreach (var f in fichiers) File.Delete(Path.Combine(local, f));
         Jouer(local, fichiers.Select(f => $"-get \"{nom}/{f}\" \"{f}\""));
     }
 
     /// <summary>Depose la ressource. La carte part en dernier : c'est elle que le serveur surveille.</summary>
-    public void Deposer(string nom, string local, bool programmes)
+    public void Deposer(string nom, string local, bool programmes, List<string>? paquets = null)
     {
         var l = new List<string> { $"-mkdir \"{nom}\"", $"-mkdir \"{nom}/server\"", $"-mkdir \"{nom}/client\"" };
         if (programmes) l.AddRange(new[] { "package.json", "server/main.js", "client/main.js" }.Select(f => $"put \"{f}\" \"{nom}/{f}\""));
+        long poids = 0;
+        if (paquets is not null)
+        {
+            // Modeles importes : les nouveaux paquets d'abord, puis la note qui dit lesquels servent, puis le menage des anciens.
+            l.Add($"-mkdir \"{nom}/paks\""); foreach (var p in paquets) { l.Add($"put \"paks/{p}\" \"{nom}/paks/{p}\""); poids += new FileInfo(Path.Combine(local, "paks", p)).Length; }
+            l.Add($"put \"modeles.json\" \"{nom}/modeles.json\"");
+            var anciens = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(local, "modeles.json")))?["anciens"]?.AsArray().Select(x => x!.GetValue<string>()) ?? [];
+            foreach (var p in anciens.Where(p => Regex.IsMatch(p, @"^z_[A-Za-z0-9_.\-]+$") && !paquets.Contains(p))) l.Add($"-rm \"{nom}/paks/{p}\"");
+        }
         l.Add($"put \"config.json\" \"{nom}/config.json\"");
         l.Add($"put \"map.json\" \"{nom}/map.json\"");
-        Jouer(local, l, 600);
+        Jouer(local, l, 600 + (int) (poids >> 17)); // une ligne lente envoie encore 128 Ko par seconde
     }
 
     public void CompteRendu(string nom, string local) { File.Delete(Path.Combine(local, "etat.json")); Jouer(local, [$"-get \"{nom}/etat.json\" \"etat.json\""], 30); }

@@ -45,5 +45,6 @@ public static unsafe partial class Glfw
     [LibraryImport(B)] public static partial nint glfwSetCharCallback(nint f, delegate* unmanaged[Cdecl]<nint, uint, void> a);
     [LibraryImport(B)] public static partial nint glfwSetKeyCallback(nint f, delegate* unmanaged[Cdecl]<nint, int, int, int, int, void> a);
     [LibraryImport(B)] public static partial nint glfwSetMouseButtonCallback(nint f, delegate* unmanaged[Cdecl]<nint, int, int, int, void> a);
+    [LibraryImport(B)] public static partial nint glfwSetDropCallback(nint f, delegate* unmanaged[Cdecl]<nint, int, byte**, void> a);
     [LibraryImport(B)] public static partial nint glfwSetWindowFocusCallback(nint f, delegate* unmanaged[Cdecl]<nint, int, void> a);
 }

@@ -25,6 +25,7 @@
     <EmbeddedResource Include="web/index.html" LogicalName="web/index.html" />
     <EmbeddedResource Include="web/app.js" LogicalName="web/app.js" />
     <EmbeddedResource Include="web/ouvrier.js" LogicalName="web/ouvrier.js" />
+    <EmbeddedResource Include="web/unreal/importer.py" LogicalName="unreal/importer.py" />
     <EmbeddedResource Include="web/catalogue.json" LogicalName="web/catalogue.json" />
     <EmbeddedResource Include="web/ressource/server/main.js" LogicalName="ressource/server/main.js" />
     <EmbeddedResource Include="web/ressource/client/main.js" LogicalName="ressource/client/main.js" />

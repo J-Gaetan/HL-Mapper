@@ -67,6 +67,8 @@ public sealed class Forme
             f.Sections.Add(new Section(s.FirstIndex, s.NumFaces * 3, m.Material is { IsNull: false } p ? Jeu.CheminAsset(p) : "", $"{Math.Max(0, s.MaterialIndex)}"));
         }
         if (f.Sections.Count == 0) throw new InvalidDataException("modele sans geometrie");
+        // Une lecture ratee une fois sur des dizaines de milliers : un triangle qui designe un sommet inexistant ferait une grande tache n'importe ou.
+        foreach (var i in f.Indices) if (i >= n) throw new IOException("triangles illisibles");
         if (f.Couleurs.Length > 0) f.Ranger();
         return f;
     }
@@ -83,19 +85,6 @@ public sealed class Forme
             foreach (var (n, l) in par) { l.CopyTo(Indices, d); neuves.Add(new Section(d, l.Count, $"{s.Matiere}@{n}", s.Nom)); d += l.Count; }
             Sections.RemoveAt(i); Sections.InsertRange(i, neuves); i += neuves.Count - 1;
         }
-    }
-
-    /// <summary>
-    /// Une dalle de terrain, dans son propre repere. La bibliotheque y ajoute la place de la dalle dans le terrain, que notre
-    /// position contient deja : sans la retirer, chaque dalle serait decalee deux fois.
-    /// </summary>
-    public static Forme DuSol(CUE4Parse.UE4.Assets.Exports.Component.Landscape.ULandscapeComponent dalle)
-    {
-        using var dto = new LandscapeMeshDto(dalle);
-        var f = De(dto);
-        var p = dalle.GetRelativeLocation();
-        for (var i = 0; i < f.Positions.Length; i += 3) { f.Positions[i] -= p.X / 100; f.Positions[i + 1] -= p.Z / 100; f.Positions[i + 2] -= p.Y / 100; }
-        return f;
     }
 
     /// <summary>Applique des materiaux remplaces : "0=/Game/...|2=/Game/...".</summary>

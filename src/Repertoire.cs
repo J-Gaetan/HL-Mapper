@@ -282,6 +282,9 @@ public sealed class Repertoire
         return _grottes.Contains(chemin);
     }
 
+    /// <summary>Une place du monde, redite dans le repere d'un niveau.</summary>
+    public FTransform DansLeNiveau(string chemin, FTransform monde) => monde.GetRelativeTransform(Placer(chemin).Pose);
+
     /// <summary>Position du niveau dans le monde, et nom de la carte principale qui le contient.</summary>
     public (FTransform Pose, string Carte) Placer(string chemin)
     {

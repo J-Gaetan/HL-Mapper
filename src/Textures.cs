@@ -17,6 +17,7 @@ public sealed class Textures(Matieres matieres)
     /// <summary>Niveaux compresses du jeu, sans conversion. Null si ce format n'est pas connu des navigateurs.</summary>
     public byte[]? Brute(string chemin, int maximum)
     {
+        if (Perso.Est(chemin)) return null; // une image de ton fichier : pas un format du jeu
         var t = Lire(chemin);
         var format = t.Format switch { EPixelFormat.PF_DXT1 => "dxt1", EPixelFormat.PF_DXT3 => "dxt3", EPixelFormat.PF_DXT5 => "dxt5", EPixelFormat.PF_BC4 => "bc4", EPixelFormat.PF_BC7 => "bc7", _ => "" };
         if (format == "" || t.PlatformData.Mips is not { Length: > 0 } mips) return null;
@@ -76,6 +77,52 @@ public sealed class Textures(Matieres matieres)
         return new Natif.ImageBrute(enCouleur ? 0x8C43u : 0x8058u, false, [.. niveaux]);
     }
 
+    private const int CoteSol = 1024;
+    /// <summary>Une image du sol, toujours au meme format et a la meme taille, avec sa couleur moyenne : elles sont toutes empilees dans une seule texture.</summary>
+    public (Natif.ImageBrute Image, float[] Moyenne) PourSol(string chemin)
+    {
+        if (PourCarte(chemin, CoteSol, true) is { Format: 0x8C4D } i && i.Niveaux[0] is { L: CoteSol, H: CoteSol } && i.Niveaux.Length == 11) return (i, Moyenne(chemin));
+        var cle = "sol|" + chemin; var niveaux = new List<(int, int, byte[])>();
+        if (matieres.Jeu.CoffreModeles.Lire(cle) is { } garde) { var d = 0; for (var c = CoteSol; c > 0; c /= 2) { var n = Math.Max(1, c / 4) * Math.Max(1, c / 4) * 8; niveaux.Add((c, c, garde[d..(d + n)])); d += n; } return (new(0x8C4D, true, [.. niveaux]), Moyenne(chemin)); }
+        using var image = Image(chemin, CoteSol); if (image.Width != CoteSol || image.Height != CoteSol) image.Mutate(x => x.Resize(new ResizeOptions { Size = new Size(CoteSol, CoteSol), Mode = ResizeMode.Stretch, PremultiplyAlpha = false }));
+        for (var c = CoteSol; c > 0; c /= 2) { if (c < CoteSol) image.Mutate(x => x.Resize(new ResizeOptions { Size = new Size(c, c), Mode = ResizeMode.Stretch, Sampler = KnownResamplers.Box, PremultiplyAlpha = false })); var p = new Rgba32[c * c]; image.CopyPixelDataTo(p); niveaux.Add((c, c, Serrer(p, c))); }
+        matieres.Jeu.CoffreModeles.Ecrire(cle, [.. niveaux.SelectMany(n => n.Item3)]);
+        return (new(0x8C4D, true, [.. niveaux]), Moyenne(chemin));
+    }
+
+    /// <summary>Compresse une image opaque par carres de quatre points : deux couleurs, et seize choix entre elles (DXT1).</summary>
+    private static byte[] Serrer(Rgba32[] p, int cote)
+    {
+        var l = Math.Max(1, cote / 4); var o = new byte[l * l * 8];
+        Parallel.For(0, l, by =>
+        {
+            Span<Rgba32> b = stackalloc Rgba32[16];
+            for (var bx = 0; bx < l; bx++)
+            {
+                for (var k = 0; k < 16; k++) b[k] = p[Math.Min(cote - 1, by * 4 + k / 4) * cote + Math.Min(cote - 1, bx * 4 + k % 4)];
+                // L'axe ou les couleurs s'etalent le plus, et ses deux bouts.
+                float mr = 0, mv = 0, mb = 0; foreach (var c in b) { mr += c.R / 16f; mv += c.G / 16f; mb += c.B / 16f; }
+                float rr = 0, rv = 0, rb = 0, vv = 0, vb = 0, bb = 0; foreach (var c in b) { var (x, y, z) = (c.R - mr, c.G - mv, c.B - mb); rr += x * x; rv += x * y; rb += x * z; vv += y * y; vb += y * z; bb += z * z; }
+                var (ax, ay, az) = (.577f, .577f, .577f);
+                for (var n = 0; n < 4; n++) { var (x, y, z) = (rr * ax + rv * ay + rb * az, rv * ax + vv * ay + vb * az, rb * ax + vb * ay + bb * az); var t = MathF.Sqrt(x * x + y * y + z * z); if (t < 1e-6f) break; (ax, ay, az) = (x / t, y / t, z / t); }
+                var (bas, haut) = (float.MaxValue, float.MinValue); foreach (var c in b) { var t = (c.R - mr) * ax + (c.G - mv) * ay + (c.B - mb) * az; bas = MathF.Min(bas, t); haut = MathF.Max(haut, t); }
+                var marge = (haut - bas) / 20; bas += marge; haut -= marge;
+                int Coder(float t) => (int) Math.Clamp(MathF.Round((mr + ax * t) * 31 / 255), 0, 31) << 11 | (int) Math.Clamp(MathF.Round((mv + ay * t) * 63 / 255), 0, 63) << 5 | (int) Math.Clamp(MathF.Round((mb + az * t) * 31 / 255), 0, 31);
+                var (c0, c1) = (Coder(haut), Coder(bas)); if (c0 < c1) (c0, c1) = (c1, c0);
+                static (float, float, float) Lire(int c) => ((c >> 11) * 255 / 31f, (c >> 5 & 63) * 255 / 63f, (c & 31) * 255 / 31f);
+                var (e, f) = (Lire(c0), Lire(c1)); uint choix = 0;
+                if (c0 != c1) for (var k = 0; k < 16; k++)
+                {
+                    var (mieux, ecart) = (0u, float.MaxValue);
+                    for (var q = 0u; q < 4; q++) { var t = q switch { 0 => 0f, 1 => 1f, 2 => 1 / 3f, _ => 2 / 3f }; var (x, y, z) = (e.Item1 + (f.Item1 - e.Item1) * t - b[k].R, e.Item2 + (f.Item2 - e.Item2) * t - b[k].G, e.Item3 + (f.Item3 - e.Item3) * t - b[k].B); var d = x * x + y * y * 2 + z * z; if (d < ecart) (mieux, ecart) = (q, d); }
+                    choix |= mieux << (k * 2);
+                }
+                var i = (by * l + bx) * 8; BitConverter.TryWriteBytes(o.AsSpan(i), (ushort) c0); BitConverter.TryWriteBytes(o.AsSpan(i + 2), (ushort) c1); BitConverter.TryWriteBytes(o.AsSpan(i + 4), choix);
+            }
+        });
+        return o;
+    }
+
     /// <summary>L'image telle quelle, pour ce que le processeur dessine.</summary>
     public (Rgba32[] Points, int L, int H) Points(string chemin, int maximum)
     {
@@ -94,6 +141,14 @@ public sealed class Textures(Matieres matieres)
 
     private Image<Rgba32> Image(string chemin, int maximum)
     {
+        if (Perso.Est(chemin))
+        {
+            var (octets, genre) = matieres.Jeu.Perso.Image(chemin); Image<Rgba32> i;
+            try { i = SixLabors.ImageSharp.Image.Load<Rgba32>(octets); } catch (Exception e) when (e is UnknownImageFormatException or InvalidImageContentException or NotSupportedException) { throw new InvalidDataException($"image illisible : {chemin}"); }
+            if (Math.Max(i.Width, i.Height) > maximum) i.Mutate(x => x.Resize(new ResizeOptions { Size = new Size(maximum, maximum), Mode = ResizeMode.Max, PremultiplyAlpha = false }));
+            if (genre == 'N') Chaque(i, (ref Rgba32 p) => p.G = (byte) (255 - p.G)); else if (genre == 'S') Chaque(i, (ref Rgba32 p) => (p.R, p.B) = (p.B, p.R));
+            return i;
+        }
         var t = Lire(chemin);
         CTexture? lue = null;
         for (var taille = maximum; lue is null && taille >= 32; taille /= 2)
@@ -198,6 +253,15 @@ public sealed class Textures(Matieres matieres)
         using var s = new MemoryStream();
         image.Save(s, new WebpEncoder { Quality = 82, FileFormat = WebpFileFormatType.Lossy, Method = WebpEncodingMethod.Fastest, TransparentColorMode = WebpTransparentColorMode.Preserve });
         return s.ToArray();
+    }
+
+    /// <summary>L'image d'un modele importe, prete pour Unreal : des cotes en puissances de deux, 4096 au plus, sinon elle scintillerait de loin.</summary>
+    public (byte[] Octets, int L, int H) PourUnreal(string chemin, bool alpha)
+    {
+        using var image = Image(chemin, 4096); static int Rond(int v) => Math.Clamp((int) Math.Pow(2, Math.Round(Math.Log2(Math.Max(1, v)))), 4, 4096);
+        var (l, h) = (Rond(image.Width), Rond(image.Height)); if (l != image.Width || h != image.Height) image.Mutate(x => x.Resize(new ResizeOptions { Size = new Size(l, h), Mode = ResizeMode.Stretch, PremultiplyAlpha = false }));
+        using var s = new MemoryStream(); image.Save(s, new PngEncoder { ColorType = alpha ? PngColorType.RgbWithAlpha : PngColorType.Rgb, BitDepth = PngBitDepth.Bit8, TransparentColorMode = PngTransparentColorMode.Preserve });
+        return (s.ToArray(), l, h);
     }
 
     /// <summary>Texture entiere en PNG, a la plus grande taille installee.</summary>

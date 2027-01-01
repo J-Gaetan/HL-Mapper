@@ -1,5 +1,19 @@
 # Versions
 
+## 0.12.0
+
+Le sol et la végétation ressemblent enfin au jeu, et tu peux apporter tes propres modèles.
+
+- Sol : herbe, terre, éboulis, pavés… les vraies textures du jeu, dosées mètre par mètre comme lui, au lieu d'une peinture floue.
+- Le terrain est percé là où le jeu le perce. Il recouvrait des marches, des ruisseaux et des morceaux de maisons.
+- Les chemins que le jeu imprime dans le sol (« virtual texture path ») sont posés à plat, avec leur forme. Ils flottaient au-dessus.
+- Arbres et buissons : leurs feuilles sont découpées. Beaucoup s'affichaient en gros polygones pleins, jusque sur le sol.
+- Rochers et terrain : des faces éclairées à l'envers faisaient de grandes taches sombres.
+- Application : la copie lointaine du décor ne traverse plus les rues et les rochers.
+- Application : les textures se règlent toutes seules sur la distance et sur la place libre de la carte graphique. Avec un grand rayon et des textures en 2048, elle débordait.
+- Importer un modèle `.glb`, depuis Blender par exemple : bouton « Importer un modèle », ou glisse le fichier dans la fenêtre. Il rejoint l'onglet « À moi » et se place comme un objet du jeu.
+- Pour qu'un modèle à toi apparaisse en jeu, l'envoi au serveur le fait convertir par Unreal Engine 4.27, une seule fois. Sans lui, l'Atelier propose d'envoyer la carte sans ces modèles.
+
 ## 0.11.0
 
 L'application fait maintenant tout ce que fait l'éditeur. Les deux restent livrés, sur les mêmes cartes.

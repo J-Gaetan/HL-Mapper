@@ -19,6 +19,7 @@ Projet non officiel, sans lien avec les éditeurs du jeu ni avec Arcane MP. Aucu
 - Enregistrer des kits réutilisables ; tout est gardé dans un brouillon avec historique.
 - Envoyer la carte au serveur, sur le même PC ou sur une autre machine en SFTP. Il la recharge sans déconnecter les joueurs.
 - Faire l'aller-retour avec Blender grâce à l'extension fournie.
+- Importer ses propres modèles `.glb` et les placer comme ceux du jeu. Pour qu'ils apparaissent en jeu, Unreal Engine 4.27 les convertit au moment de l'envoi.
 
 ## Installer
 

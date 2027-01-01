@@ -126,7 +126,7 @@ public sealed unsafe partial class Application
 
     private void Interface(double t)
     {
-        while (_suites.TryDequeue(out var f)) f();
+        while (_suites.TryDequeue(out var f)) f(); PrendreLaches(); VeillerImportes(); Essayer(SuivreConversion);
         var io = ImGui.GetIO(); var (w, h) = (io.DisplaySize.X, io.DisplaySize.Y);
         if (_chargeur is null) { Accueil(w, h); return; }
         Edition(t); _vignettes?.Commencer(); var a = _atelier!;
@@ -137,7 +137,7 @@ public sealed unsafe partial class Application
             ImGui.PopStyleVar(); SurLaVue(a);
         }
         LigneDeTemps(a);
-        Dialogues(w, h); ExplorateurFichiers(w, h);
+        PanneauConversion(w, h); Dialogues(w, h); ExplorateurFichiers(w, h);
         if (_aide) { _aide = false; Raccourcis(); }
         if (_mesure is { } m) Bandeau(m.Attend ? $"Mesure : chargement du décor…  ({Math.Max(_chargeur.Attente, _chargeur.LotsVoulus - _chargeur.LotsPoses)})     Échap : abandonner" : "Mesure en cours : un tour complet, sans toucher à rien");
         else if (a.Fantome is not null) Bandeau("Clic : poser     Molette : tourner     Maj + clic : en poser plusieurs     Échap : abandonner");
@@ -177,7 +177,7 @@ public sealed unsafe partial class Application
             if (ImGui.BeginMenu("Fichier"))
             {
                 Entree("Nouvelle carte", Recommencer); Entree("Ouvrir…", OuvrirProjets, "Ctrl+O"); Entree("Enregistrer", Enregistrer, "Ctrl+S"); Entree("Versions précédentes…", VersionsPrecedentes, possible: a.Nom is not null); ImGui.Separator();
-                Entree("Envoyer au serveur", Envoyer); Entree("Exporter…", () => Exporter(null)); Entree("Reprendre de Blender…", ReprendreDeBlender); ImGui.Separator(); Entree("Fichiers du jeu…", () => OuvrirFichiers(null)); Entree("Réglages…", OuvrirReglages); ImGui.Separator(); Entree("Quitter", () => Glfw.glfwSetWindowShouldClose(_f, 1), "Alt+F4"); ImGui.EndMenu();
+                Entree("Envoyer au serveur", Envoyer); Entree("Exporter…", () => Exporter(null)); ImGui.Separator(); Entree("Importer un modèle (.glb)…", ImporterModele); Entree("Reprendre de Blender…", ReprendreDeBlender); ImGui.Separator(); Entree("Fichiers du jeu…", () => OuvrirFichiers(null)); Entree("Réglages…", OuvrirReglages); ImGui.Separator(); Entree("Quitter", () => Glfw.glfwSetWindowShouldClose(_f, 1), "Alt+F4"); ImGui.EndMenu();
             }
             if (ImGui.BeginMenu("Édition"))
             {
@@ -188,7 +188,7 @@ public sealed unsafe partial class Application
             }
             if (ImGui.BeginMenu("Ajouter"))
             {
-                Entree("Objet du jeu…", () => Ouvrir(0, 0)); Entree("Objet animé…", () => Ouvrir(0, 1)); Entree("Effet…", () => Ouvrir(0, 2)); Entree("Un de mes kits…", () => Ouvrir(0, 3)); ImGui.Separator();
+                Entree("Objet du jeu…", () => Ouvrir(0, 0)); Entree("Objet animé…", () => Ouvrir(0, 1)); Entree("Effet…", () => Ouvrir(0, 2)); Entree("Un de mes kits…", () => Ouvrir(0, 3)); Entree("Un modèle à moi (.glb)…", () => { Ouvrir(0, Mes); if (_importes.Count == 0) ImporterModele(); }); ImGui.Separator();
                 Entree("Personnage…", () => OuvrirVivants("personnage")); Entree("Créature ou animal…", () => OuvrirVivants("creature")); Entree("Ennemi ou allié…", () => OuvrirVivants("ennemi")); ImGui.Separator(); Entree("Lumière…", () => OuvrirVivants("lumiere")); Entree("Son…", () => OuvrirVivants("son")); ImGui.Separator();
                 foreach (var x in Catalogue.Listes["autre"][0].L) Entree(x.Nom, () => CreerVif("autre", x)); ImGui.EndMenu();
             }
@@ -241,7 +241,7 @@ public sealed unsafe partial class Application
         var droite = E(32) * 4 + ImGui.CalcTextSize("Exporter").X + ImGui.CalcTextSize("Envoyer au serveur").X + E(92); var place = w - droite; bool Tient(string mot) => ImGui.GetCursorPosX() + E(52) + ImGui.CalcTextSize(mot).X + E(40) < place;
         if (BIcone("hitbox", "Montrer tout ce qui bloque les joueurs, murs invisibles compris (H)", _moteur.Hitbox, mot: Tient("Hitbox Ajouter Scènes") ? "Hitbox" : "")) { _moteur.Hitbox = !_moteur.Hitbox; _moteur.ARanger = true; } TraitVertical();
         if (BIcone("plus", "Ajouter à la carte", mot: Tient("Ajouter Scènes") ? "Ajouter" : "")) ImGui.OpenPopup("ajouter"); if (BIcone("film", "Faire bouger, apparaître et disparaître des objets sur une ligne de temps", _ligneVoulue, mot: Tient("Scènes") ? "Scènes" : "")) BasculerScenes(a);
-        if (ImGui.BeginPopup("ajouter")) { if (ImGui.MenuItem("Objet du jeu…")) Ouvrir(0, 0); if (ImGui.MenuItem("Personnage…")) OuvrirVivants("personnage"); if (ImGui.MenuItem("Créature ou animal…")) OuvrirVivants("creature"); if (ImGui.MenuItem("Ennemi ou allié…")) OuvrirVivants("ennemi"); if (ImGui.MenuItem("Lumière…")) OuvrirVivants("lumiere"); if (ImGui.MenuItem("Son…")) OuvrirVivants("son"); if (ImGui.MenuItem("Effet…")) Ouvrir(0, 2); ImGui.Separator(); foreach (var x in Catalogue.Listes["autre"][0].L) if (ImGui.MenuItem(x.Nom)) CreerVif("autre", x); ImGui.EndPopup(); }
+        if (ImGui.BeginPopup("ajouter")) { if (ImGui.MenuItem("Objet du jeu…")) Ouvrir(0, 0); if (ImGui.MenuItem("Importer un modèle (.glb)…")) ImporterModele(); if (ImGui.MenuItem("Personnage…")) OuvrirVivants("personnage"); if (ImGui.MenuItem("Créature ou animal…")) OuvrirVivants("creature"); if (ImGui.MenuItem("Ennemi ou allié…")) OuvrirVivants("ennemi"); if (ImGui.MenuItem("Lumière…")) OuvrirVivants("lumiere"); if (ImGui.MenuItem("Son…")) OuvrirVivants("son"); if (ImGui.MenuItem("Effet…")) Ouvrir(0, 2); ImGui.Separator(); foreach (var x in Catalogue.Listes["autre"][0].L) if (ImGui.MenuItem(x.Nom)) CreerVif("autre", x); ImGui.EndPopup(); }
         bool Loge(string mot) => w - ImGui.GetCursorPosX() > E(50) + ImGui.CalcTextSize(mot).X; var serre = ImGui.GetCursorPosX() > w - droite + E(4); ImGui.SetCursorPos(new(MathF.Max(ImGui.GetCursorPosX(), w - droite + E(4)), E(7)));
         if (BIcone("archive", "Fichiers du jeu : modèles, textures, matières")) Essayer(() => OuvrirFichiers(null)); if (BIcone("retour", "Reprendre ce que tu as modifié dans Blender")) Essayer(ReprendreDeBlender); if (BIcone("reglages", "Réglages")) Essayer(OuvrirReglages); TraitVertical();
         if (BIcone("sortie", "Vers Blender, ou en ressource Arcane MP", mot: serre ? "" : "Exporter")) Essayer(() => Exporter(null)); if (BIcone("envoi", "Envoie ta carte à ton serveur Arcane MP, qui la recharge sans déconnecter personne", mot: Loge("Envoyer au serveur") ? "Envoyer au serveur" : Loge("Envoyer") ? "Envoyer" : "", fort: true, possible: !_envoiEnCours)) Essayer(Envoyer);

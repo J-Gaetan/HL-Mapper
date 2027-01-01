@@ -248,6 +248,13 @@ public sealed partial class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, 
         else if (_niveauDe.TryGetValue(id, out var n)) chargeur.Cacher(id, n, false);
     }
 
+    /// <summary>Un modele importe a change de version, a disparu ou est revenu : ses exemplaires se posent de nouveau.</summary>
+    public void Redessiner(HashSet<string> modeles)
+    {
+        foreach (var (id, e) in _modifs.ToList()) if (!e.Masque && e.Morceaux().Any(m => modeles.Contains(m.Modele))) Synchroniser(id);
+        if (Fantome is { } f && modeles.Contains(f.Modele)) Presenter(f.Modele); else Annoncer();
+    }
+
     private void Poser(string id, Element e)
     {
         var l = new List<Place>();
@@ -556,7 +563,7 @@ public sealed partial class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, 
     public void Presenter(string? modele)
     {
         Retirer("fantome");
-        Fantome = modele is null ? null : new Element { Id = "fantome", Modele = modele, Nom = NomDe(modele), Classe = "Ajout" };
+        Fantome = modele is null ? null : new Element { Id = "fantome", Modele = modele, Nom = Perso.Est(modele) ? jeu.Perso.Titre(modele) : NomDe(modele), Classe = "Ajout" };
         _fantomeTour = 0;
         if (Fantome is not null) { Choisir([]); Poser("fantome", Fantome); foreach (var p in _places.GetValueOrDefault("fantome") ?? []) { p.I = p.I with { Lot = (uint) _lot | 0x40000000u }; moteur.Retoucher(p.Ou, p.I); } }
         Annoncer();

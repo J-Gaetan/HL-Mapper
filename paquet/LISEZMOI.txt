@@ -33,6 +33,16 @@ PLACER UN OBJET (onglet Objets)
   vue. L'etoile le range dans les favoris. Le globe dit ou le jeu le place.
   "Seulement ce que le jeu place lui-meme" ecarte les modeles qui ne servent nulle part.
 
+TES MODELES (.glb)
+  Dans Blender : Fichier > Exporter > glTF 2.0, format .glb, textures comprises, sans compression. 1 unite = 1 metre.
+  Ici : onglet Objets, "A moi", puis "Importer un modele". Ou glisse le fichier dans la fenetre.
+  Il se place comme un objet du jeu. Re-importer le meme nom propose de remplacer l'ancien partout, ou de garder les deux.
+  Tes modeles sont ranges dans sortie\mes-modeles.
+  En jeu : Hogwarts Legacy ne lit pas les .glb. Au moment d'envoyer, l'Atelier les fait convertir par Unreal Engine 4.27
+  (Epic Games Launcher > Unreal Engine > Bibliotheque, le + a cote de Versions). Une seule fois par modele, quelques
+  minutes. Ensuite, tape ensure <nom> dans la console du serveur ; les joueurs deja connectes doivent se reconnecter.
+  Sans Unreal, tu peux envoyer la carte sans ces modeles.
+
 DEPLACER, TOURNER, AGRANDIR
   Global : les fleches suivent le monde. Local : elles suivent l'objet. Le bouton, ou la touche L, passe de l'un a
   l'autre. Rouge = X, vert = Y, bleu = Z (la hauteur), comme dans le jeu. Pendant le geste, la distance s'affiche.

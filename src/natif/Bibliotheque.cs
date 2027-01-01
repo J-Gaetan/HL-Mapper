@@ -37,33 +37,35 @@ public sealed unsafe partial class Application
 
     // ---------------------------------------------------------------- objets
 
-    private string _cherche = "", _chercheFaite = "?"; private double _chercheA; private List<string> _trouves = []; private int _totalModeles; private string _noteBiblio = ""; private string? _apercuChoisi; private static readonly string[] Sortes = ["Objets", "Animés", "Effets", "Kits", "Favoris"];
+    private string _cherche = "", _chercheFaite = "?"; private double _chercheA; private List<string> _trouves = []; private int _totalModeles; private string _noteBiblio = ""; private string? _apercuChoisi; private static readonly string[] Sortes = ["Objets", "Animés", "Effets", "Kits", "Favoris", "À moi"];
     /// <summary>Cherche dans les fichiers du jeu, du plus court nom au plus long a pertinence egale. null : le releve n'est pas pret.</summary>
     private (List<string> L, int Total)? Trouver3(string texte, string prefixe, bool places)
     {
         var pose = places ? _service.Fichiers.Poses() : null; if (places && pose is null) return null; var mots = texte.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        List<string> tous; lock (_jeu!) tous = prefixe == "sons" ? _jeu.Sons() : _jeu.Fiches(prefixe); var l = tous.Where(c => mots.All(m => c.Contains(m, StringComparison.OrdinalIgnoreCase)) && (pose is null || pose(c))).OrderBy(Atelier.NomDe, StringComparer.OrdinalIgnoreCase).ToList(); return (l, l.Count);
+        List<string> tous; lock (_jeu!) tous = prefixe == "sons" ? _jeu.Sons() : _jeu.Fiches(prefixe); var l = tous.Where(c => mots.All(m => c.Contains(m, StringComparison.OrdinalIgnoreCase)) && (pose is null || pose(c))).OrderBy(Atelier.NomDe, StringComparer.OrdinalIgnoreCase).ToList(); if (prefixe == "SM_" && mots.Length > 0 && !places) l.InsertRange(0, _importes.Select(f => f.Chemin).Where(c => mots.All(m => Atelier.NomDe(c).Contains(m, StringComparison.OrdinalIgnoreCase)))); return (l, l.Count);
     }
     private (List<string> L, int Total) Trouver(string texte, string prefixe, bool places) => Trouver3(texte, prefixe, places) ?? ([], 0);
-    private static string Joli(string c) => Regex.Replace(Atelier.NomDe(c), "^(SM|SK|MI|VFX_NS)_", "", RegexOptions.IgnoreCase).Replace('_', ' ');
+    private string Joli(string c) => Perso.Est(c) ? Importe(c)?.Titre ?? Perso.Joli(Atelier.NomDe(c)) : Regex.Replace(Atelier.NomDe(c), "^(SM|SK|MI|VFX_NS)_", "", RegexOptions.IgnoreCase).Replace('_', ' ');
 
     private void OngletObjets()
     {
         if (_atelier is not { } a) return;
         if (_remplaces is { } r) { ImGui.PushStyleColor(ImGuiCol.ChildBg, new Vector4(.227f, .184f, .125f, 1)); ImGui.BeginChild("##r", new(0, 0), ImGuiChildFlags.AutoResizeY | ImGuiChildFlags.AlwaysUseWindowPadding); PetitTexte(r.Count > 1 ? $"Choisis ce qui remplace ces {Nombre(r.Count)} objets." : $"Choisis ce qui remplace « {a.Fiche(r[0])?.Nom ?? "cet objet"} »."); if (ImGui.SmallButton("Annuler")) _remplaces = null; ImGui.EndChild(); ImGui.PopStyleColor(); }
         if (_viserRecherche) { ImGui.SetKeyboardFocusHere(); _viserRecherche = false; }
-        ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##cherche", _sorte switch { 0 => "Chercher un modèle, ex. barrel, door", 1 => "Chercher, ex. hippogriff", 2 => "Chercher un effet, ex. smoke", 3 => "Chercher un kit", _ => "Chercher dans tes favoris" }, ref _cherche, 80);
+        ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##cherche", _sorte switch { 0 => "Chercher un modèle, ex. barrel, door", 1 => "Chercher, ex. hippogriff", 2 => "Chercher un effet, ex. smoke", 3 => "Chercher un kit", Mes => "Chercher dans tes modèles", _ => "Chercher dans tes favoris" }, ref _cherche, 80);
         if (Segment("sortes", Sortes, ref _sorte, E(290))) _chercheFaite = "?"; if (_sorte == 0) { var q = _p.SeulementPoses; if (Coche2("Seulement ce que le jeu place", ref q)) { _p.SeulementPoses = q; _chercheFaite = "?"; } }
         var cle = $"{_sorte}|{_cherche}|{_p.SeulementPoses}"; var t = ImGui.GetTime();
         if (cle != _chercheFaite && t > _chercheA)
         {
             _chercheFaite = cle; _chercheA = t + .2; var (texte, sorte, poses) = (_cherche, _sorte, _p.SeulementPoses && _sorte == 0);
             if (sorte == 3) Faire(() => _service.Demander("kits")!.AsArray().Select(k => k!.GetValue<string>()).ToList(), l => { if (_chercheFaite == cle) (_trouves, _totalModeles, _noteBiblio) = ([.. l.Where(k => k.Contains(texte.Trim(), StringComparison.OrdinalIgnoreCase))], l.Count, ""); });
+            else if (sorte == Mes) { var mots = texte.Split(' ', StringSplitOptions.RemoveEmptyEntries); _trouves = [.. _importes.Select(f => f.Chemin).Where(c => mots.All(m => c.Contains(m, StringComparison.OrdinalIgnoreCase)))]; (_totalModeles, _noteBiblio) = (_trouves.Count, ""); }
             else if (sorte == 4) { var mots = texte.Split(' ', StringSplitOptions.RemoveEmptyEntries); _trouves = [.. _p.Favoris.Where(c => mots.All(m => c.Contains(m, StringComparison.OrdinalIgnoreCase)))]; (_totalModeles, _noteBiblio) = (_trouves.Count, ""); }
             else Faire(() => Trouver3(texte, sorte switch { 1 => "SK_", 2 => "VFX_NS_", _ => "SM_" }, poses), x => { if (_chercheFaite != cle) return; if (x is { } y) (_trouves, _totalModeles, _noteBiblio) = (y.L, y.Total, ""); else { _noteBiblio = "Relevé de ce que le jeu place, quelques secondes la première fois…"; _chercheFaite = "?"; _chercheA = ImGui.GetTime() + .6; } });
         }
-        PetitTexte(_noteBiblio != "" ? _noteBiblio : _sorte == 3 ? _trouves.Count > 0 ? $"{Pluriel(_trouves.Count, "kit")}. Clique pour en poser un devant toi." : "Aucun kit pour le moment. Sélectionne plusieurs objets, puis menu Édition, « Enregistrer comme kit »." : _sorte == 4 && _p.Favoris.Count == 0 ? "Aucun favori. L'étoile sous l'aperçu d'un modèle le range ici." : $"{Pluriel(_totalModeles, _sorte == 2 ? "effet" : "modèle")}. Double-clic, ou glisse dans la vue.");
-        var bas = _apercuChoisi is not null && _sorte != 3 ? _sorte == 2 ? E(92) : E(252) : 0; ImGui.BeginChild("##objets", new(0, MathF.Max(E(80), ImGui.GetContentRegionAvail().Y - bas))); var l2 = _trouves;
+        if (_sorte == Mes) { if (Bout("Importer un modèle (.glb)…", new(-1, 0))) Essayer(ImporterModele); if (_importes.Count == 0) PetitTexte("Dans Blender : Fichier > Exporter > glTF 2.0 (.glb). Choisis ensuite le fichier ici, ou glisse-le dans la vue."); else PetitTexte($"{Pluriel(_totalModeles, "modèle")} à toi. Double-clic, ou glisse dans la vue."); }
+        else PetitTexte(_noteBiblio != "" ? _noteBiblio : _sorte == 3 ? _trouves.Count > 0 ? $"{Pluriel(_trouves.Count, "kit")}. Clique pour en poser un devant toi." : "Aucun kit pour le moment. Sélectionne plusieurs objets, puis menu Édition, « Enregistrer comme kit »." : _sorte == 4 && _p.Favoris.Count == 0 ? "Aucun favori. L'étoile sous l'aperçu d'un modèle le range ici." : $"{Pluriel(_totalModeles, _sorte == 2 ? "effet" : "modèle")}. Double-clic, ou glisse dans la vue.");
+        var notes = _sorte == Mes && _apercuChoisi is { } choisi && Importe(choisi) is { } mien ? Perso.Notes(mien) : []; var bas = _apercuChoisi is not null && _sorte != 3 && (_sorte != Mes || Importe(_apercuChoisi) is not null) ? _sorte == 2 ? E(92) : E(252) + notes.Sum(n => ImGui.CalcTextSize(n, false, E(284)).Y + E(8)) : 0; ImGui.BeginChild("##objets", new(0, MathF.Max(E(80), ImGui.GetContentRegionAvail().Y - bas))); var l2 = _trouves;
         if (_sorte == 2) { ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(E(4), E(1))); Parcourir(l2.Count, E(26), i => { var c = l2[i]; if (Ligne(c, Joli(c), c.Split('/')[^2], _apercuChoisi == c, aide: c)) _apercuChoisi = c; if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) PlacerChoisi(); }); ImGui.PopStyleVar(); }
         else if (_sorte == 3)
         {
@@ -83,8 +85,8 @@ public sealed unsafe partial class Application
             var (l, h) = (E(290), E(138)); var p = ImGui.GetCursorScreenPos(); ImGui.InvisibleButton("##tourne", new(l, h)); var glisse = ImGui.IsItemActive() ? ImGui.GetIO().MouseDelta : Vector2.Zero; var molette = ImGui.IsItemHovered() ? ImGui.GetIO().MouseWheel : 0; var t = _vignettes!.Tourner(c, "", (int) l, (int) h, glisse, molette); var d = ImGui.GetWindowDrawList(); d.AddRectFilled(p, p + new Vector2(l, h), 0xff35302a, E(6)); if (t != 0) d.AddImage(t, p, p + new Vector2(l, h)); ImGui.PushFont(_panneaux.Petit); d.AddText(p + new Vector2(E(8), h - E(20)), 0xffd0c8c0, _vignettes.Infos); ImGui.PopFont();
         }
         if (Fort(_remplaces is not null && _sorte != 2 ? "Remplacer par celui-ci" : "Placer")) PlacerChoisi(); ImGui.SameLine();
-        if (_sorte != 2) { var on = _p.Favoris.Contains(c); if (BIcone("etoile", on ? "Retirer des favoris" : "Ajouter aux favoris", on, cote: 28)) { if (!_p.Favoris.Remove(c)) _p.Favoris.Insert(0, c); if (_sorte == 4) _chercheFaite = "?"; } if (BIcone("globe", "Où le jeu le place", cote: 28)) OuTrouver(c); if (BIcone("fichier", "Voir le fichier du jeu", cote: 28)) OuvrirFichiers(c); }
-        if (BIcone("copie", "Copier son chemin", cote: 28)) Copier(c);
+        var amoi = Perso.Est(c); if (_sorte != 2) { var on = _p.Favoris.Contains(c); if (BIcone("etoile", on ? "Retirer des favoris" : "Ajouter aux favoris", on, cote: 28)) { if (!_p.Favoris.Remove(c)) _p.Favoris.Insert(0, c); if (_sorte == 4) _chercheFaite = "?"; } if (!amoi && BIcone("globe", "Où le jeu le place", cote: 28)) OuTrouver(c); if (!amoi && BIcone("fichier", "Voir le fichier du jeu", cote: 28)) OuvrirFichiers(c); }
+        if (amoi) { ActionsImporte(c); ImGui.NewLine(); foreach (var n in Importe(c) is { } f ? Perso.Notes(f) : []) PetitTexte(n); } else if (BIcone("copie", "Copier son chemin", cote: 28)) Copier(c);
     }
     private void PlacerChoisi() { if (_apercuChoisi is not { } c || _atelier is not { } a) return; if (_sorte == 2) CreerVif("effet", new Modele3(c, "")); else if (_remplaces is not null) RemplacerPar(c); else Essayer(() => a.Presenter(c)); }
 
@@ -112,6 +114,7 @@ public sealed unsafe partial class Application
     /// <summary>Liste les endroits du jeu ou un modele est pose.</summary>
     private void OuTrouver(string c)
     {
+        if (Perso.Est(c)) throw new Probleme("C'est un modèle à toi : le jeu ne le place nulle part.");
         JsonObject? r = null; var encours = false; var quand = 0.0;
         Fenetrer($"Où est {Joli(c)} ?", () =>
         {

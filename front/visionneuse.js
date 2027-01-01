@@ -31,7 +31,7 @@ export function creerVisionneuse(forme, matiereDe) {
 
   /** Dessine une vignette dans un canvas fourni. Une a la fois, dans l'ordre. */
   function vignette(chemin, canvas, encore) {
-    const p = monter(chemin, 1, 128, 1500); p.catch(() => {});
+    const p = monter(chemin, 1, 128, /^\/Perso\//i.test(chemin) ? 8000 : 1500); p.catch(() => {}); // les images d'un modele importe se preparent a la demande
     file = file.then(async () => {
       if (!encore()) return;
       const { f, m } = await p;

@@ -55,12 +55,13 @@ public sealed class Chargeur : IDisposable
         public Vector3 Milieu; public float Rayon;
         public bool Loin;
         public volatile bool Pose, EnRoute;
+        public (int X, int Y)[] Sols = []; // cases de 50 m dont le milieu est sur une dalle de terrain de ce lot
     }
 
     private sealed class Carre { public string Nom = ""; public float X0, Y0, X1, Y1; public bool Uni; public Lot? Leger, Parure, Autre, Fin; public readonly EnCours Fins = new(), Plus = new(); public int Montre, Etat = -1; public string Sol = ""; public FTransform PoseSol; public Lazy<Peinture?> Peinture = null!; }
     private sealed record Peinture(string Matiere, double[] U, double[] V);
     private sealed class TextureSuivie { public TextureNative? T; public volatile Etat Etat; public string Chemin = ""; public int Taille; public bool EnCouleur; public float Rang; public readonly List<MatiereNative> Pour = []; }
-    private sealed class MatiereSuivie { public volatile bool Demande; public long Vu; public MatiereNative M = null!; public string Chemin = ""; public bool Loin; public volatile Etat Etat; public float Rang = float.MaxValue; public TextureSuivie? Couleur, Opacite, Deux, Trois, Masque; public bool Porte(TextureSuivie t) => Couleur == t || Opacite == t || Deux == t || Trois == t || Masque == t; }
+    private sealed class MatiereSuivie { public volatile bool Demande; public long Vu; public MatiereNative M = null!; public string Chemin = ""; public bool Loin; public volatile Etat Etat; public float Rang = float.MaxValue, Proche = float.MaxValue; public int Taille; public TextureSuivie? Couleur, Opacite, Deux, Trois, Masque; public bool Porte(TextureSuivie t) => Couleur == t || Opacite == t || Deux == t || Trois == t || Masque == t; }
 
     private readonly Jeu _jeu; private readonly Repertoire _rep; private readonly Modeles _modeles; private readonly Matieres _matieres; private readonly Textures _textures; private readonly Moteur _moteur;
     private NiveauVif[] _niveaux = [];
@@ -184,6 +185,7 @@ public sealed class Chargeur : IDisposable
                 if (l.Pose) poses++;
                 var ok = l.Pose && l.Cles.All(c => c.M.Rate || c.Famille == Invisible || c.M.Niveaux[0] is not null || c.M.Niveaux[1] is not null || c.M.Niveaux[2] is not null);
                 cases[(l.X, l.Y)] = ok && cases.GetValueOrDefault((l.X, l.Y), true);
+                if (ok) foreach (var k in l.Sols) cases.TryAdd(k, true);
             }
         }
         if (_carresLus && carte == "Overland" && isoles is null) Carres(oeil, Toucher);
@@ -215,6 +217,7 @@ public sealed class Chargeur : IDisposable
         {
             if (s.Etat == Etat.Rien && s.Demande) { var v = s; aFaire.Add((s.Rang - 500, () => Decrire(v))); }
         }
+        foreach (var (k, pris) in _sols) if (!pris) { var v = k; aFaire.Add((-300, () => LireSol(v))); }
         var nbMatieres = aFaire.Count;
         foreach (var t in _images.Values)
             if (t.Etat == Etat.Rien) { var v = t; aFaire.Add((t.Rang + 40, () => Imager(v))); }
@@ -293,6 +296,12 @@ public sealed class Chargeur : IDisposable
         }
         if (m.Boule.W == 0) { var c = (x.Bas + x.Haut) / 2; m.Boule = new(c, (x.Haut - x.Bas).Length() / 2); }
         _moteur.Poser(x);
+        if (x.Page < 0)
+        {
+            // La carte graphique est pleine : on prend moins de place aux textures, et ce modele sera redemande.
+            BudgetTextures = Math.Max(400L << 20, Math.Min(BudgetTextures, _moteur.OctetsImages) * 8 / 10); _budget = Math.Min(_budget == 0 ? long.MaxValue : _budget, BudgetTextures);
+            Serilog.Log.Warning("Plus de place pour les modeles : textures ramenees a {Mo} Mo", BudgetTextures >> 20); return;
+        }
         m.Niveaux[niveau] = x;
         x.Alleger();
         _change = true;
@@ -395,17 +404,63 @@ public sealed class Chargeur : IDisposable
         return _suivies[(chemin, loin)] = s;
     }
 
-    /// <summary>Change la taille des textures : tout se recharge, le plus proche d'abord.</summary>
-    public void Retexturer(int taille)
+    /// <summary>Change la taille des textures les plus proches : tout se recharge, le plus proche d'abord.</summary>
+    public void Retexturer(int taille) { if (taille != TailleTextures) { TailleTextures = taille; Ajuster(); } }
+
+    /// <summary>De combien de crans les textures sont baissees, faute de place sur la carte graphique.</summary>
+    public int Serre { get; private set; }
+    private readonly Dictionary<string, (float ParPoint, int Cote)> _poids = new(StringComparer.OrdinalIgnoreCase); // ce que pese une image, et sa plus grande taille si on l'a atteinte
+    private long _budget;
+
+    /// <summary>La taille utile a cette distance. Au loin, une grande image ne se verrait pas et prendrait la place des autres.</summary>
+    private int Utile(float distance, int actuelle, int serre)
     {
-        if (taille == TailleTextures) return;
-        TailleTextures = taille;
-        foreach (var s in _suivies.Values.Where(s => !s.Loin && s.Etat == Etat.La))
+        int T(float d) => Math.Max(Math.Min(TailleTextures, serre > 3 ? 128 : serre > 1 ? 256 : 512), TailleTextures >> ((d < 20 ? 0 : d < 50 ? 1 : d < 120 ? 2 : 3) + serre / 3));
+        var d = distance * (1 + serre * .5f); var voulue = T(d);
+        return actuelle > voulue && T(d / 1.35f) >= actuelle && actuelle <= TailleTextures ? actuelle : voulue; // on ne change pas a chaque pas
+    }
+
+    /// <summary>Le plus petit nombre de crans qui fait tenir toutes les images voulues dans la place prevue.</summary>
+    private int Serrer()
+    {
+        if (_budget == 0) _budget = BudgetTextures;
+        // Le jeu et les autres programmes prennent aussi de la place : on leur en laisse, et on la reprend quand ils la rendent.
+        if (Application.MemoireLibre() is > 0 and var libre) { if (libre < 500) BudgetTextures = Math.Max(400L << 20, Math.Min(BudgetTextures, _moteur.OctetsImages) - (700L - libre << 20)); else if (libre > 2500) BudgetTextures = Math.Min(_budget, BudgetTextures + (256L << 20)); }
+        var voulues = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); long loin = 0;
+        foreach (var t in _images.Values) if (t.T is not null && t.Pour.All(m => m.Suivi is MatiereSuivie { Loin: true })) loin += t.T.Etagere.ParCouche;
+        for (var k = 0; ; k++)
         {
-            if (s.Couleur is { } c) s.Couleur = Image(c.Chemin, taille, c.EnCouleur, s, c.Rang);
-            if (s.Opacite is { } o) s.Opacite = Image(o.Chemin, taille, false, s, o.Rang);
-            if (s.Deux is { } d) s.Deux = Image(d.Chemin, taille, true, s, d.Rang);
-            if (s.Trois is { } e) s.Trois = Image(e.Chemin, taille, true, s, e.Rang);
+            voulues.Clear(); double total = loin;
+            foreach (var s in _suivies.Values)
+            {
+                if (s.Loin || s.Etat != Etat.La || s.Proche == float.MaxValue) continue;
+                var taille = Utile(s.Proche, 0, k); foreach (var t in new[] { s.Couleur, s.Opacite, s.Deux, s.Trois }) if (t is not null && voulues.GetValueOrDefault(t.Chemin) < taille) voulues[t.Chemin] = taille;
+            }
+            foreach (var (c, t) in voulues) { var (p, cote) = _poids.GetValueOrDefault(c, (1, 4096)); var l = (double) Math.Min(t, cote); total += l * l * p * 1.34; }
+            if (k >= 6 || total < BudgetTextures * (k < Serre ? .7 : .9)) return k;
+        }
+    }
+
+    /// <summary>Donne a chaque matiere des images a la mesure de l'objet le plus proche qui la porte.</summary>
+    private void Ajuster()
+    {
+        var oeil = Oeil; var d = new float[_moteur.Groupes.Count]; Array.Fill(d, float.MaxValue);
+        foreach (var n in _niveaux) foreach (var l in n.Lots) if (l.Pose) for (var i = 0; i < l.Objets.Length; i++) { ref var o = ref l.Objets[i]; if (o.Groupe < d.Length) d[o.Groupe] = MathF.Min(d[o.Groupe], MathF.Max(0, Vector3.Distance(o.P, oeil) - l.Cles[l.De[i]].Rayon)); }
+        foreach (var s in _suivies.Values) s.Proche = float.MaxValue;
+        foreach (var g in _moteur.Groupes)
+        {
+            if (g.Loin || g.Total == 0 || g.Numero >= d.Length) continue;
+            var proche = d[g.Numero] < float.MaxValue ? d[g.Numero] : g.Modele.Distance;
+            foreach (var (_, parties) in g.Matieres) if (parties is not null) foreach (var m in parties) if (m.Suivi is MatiereSuivie s) s.Proche = MathF.Min(s.Proche, proche);
+        }
+        if (Serrer() is var cran && cran != Serre) { Serilog.Log.Information("Textures serrees de {Cran} crans, {Prise} Mo prises", cran, _moteur.OctetsImages >> 20); Serre = cran; }
+        foreach (var s in _suivies.Values)
+        {
+            if (s.Loin || s.Etat != Etat.La || s.M.Sol is not null || s.Proche == float.MaxValue) continue;
+            var t = Utile(s.Proche, s.Taille, Serre); if (t == s.Taille) continue;
+            s.Taille = t; s.Rang = s.Proche;
+            TextureSuivie? Autre(TextureSuivie? x, int plafond = 4096) => x is null ? null : Image(x.Chemin, Math.Min(t, plafond), x.EnCouleur, s, s.Proche);
+            (s.Couleur, s.Opacite, s.Deux, s.Trois, s.Masque) = (Autre(s.Couleur), Autre(s.Opacite), Autre(s.Deux), Autre(s.Trois), Autre(s.Masque, 512));
             Vetir(s.M);
         }
     }
@@ -413,11 +468,14 @@ public sealed class Chargeur : IDisposable
     /// <summary>Rend la place des textures qui ne servent plus : celles d'une autre taille tout de suite, les autres quand la memoire se remplit.</summary>
     private void Menage()
     {
-        var plein = _moteur.OctetsTextures > BudgetTextures;
+        Ajuster();
+        var plein = _moteur.OctetsImages > BudgetTextures;
         foreach (var (cle, t) in _images)
         {
+            if (t.Etat == Etat.Rien && !t.Pour.Any(m => m.Suivi is MatiereSuivie s && s.Porte(t))) lock (t) if (t.Etat == Etat.Rien) { t.Etat = Etat.Rate; _images.TryRemove(cle, out _); continue; } // demandee, puis plus voulue avant d'etre lue
             if (t.Etat != Etat.La || t.T is null) continue;
-            t.Pour.RemoveAll(m => m.Suivi is not MatiereSuivie s || !s.Porte(t));
+            // Une matiere garde son ancienne image tant que la nouvelle n'est pas la.
+            t.Pour.RemoveAll(m => (m.Suivi is not MatiereSuivie s || !s.Porte(t)) && m.Couleur != t.T && m.Opacite != t.T && m.Deux != t.T && m.Trois != t.T && m.Masque != t.T);
             if (t.Pour.Count > 0)
             {
                 if (!plein || t.Pour.Any(m => ((MatiereSuivie) m.Suivi!).Vu >= _servis - 30000)) continue;
@@ -440,6 +498,18 @@ public sealed class Chargeur : IDisposable
     {
         lock (s) { if (s.Etat != Etat.Rien) return; s.Etat = Etat.EnCours; }
         Matiere? j = null;
+        if (Sol.Lire(s.Chemin) is var (aspects, lointain))
+        {
+            if (lointain != "") try { j = _matieres.Lire(lointain); } catch (Exception e) { Serilog.Log.Debug(e, "Matiere illisible : {Chemin}", lointain); }
+            foreach (var a in aspects) foreach (var i in new[] { Sol.Aspects[a].Image, Sol.Aspects[a].Loin }) if (i != "") _sols.TryAdd(Sol.ImageDe(i), false);
+            _prets.Enqueue(() =>
+            {
+                (s.M.Sol, s.M.Jeu, s.M.Genre, s.M.Teinte, s.M.Prete) = (aspects, j, Genre.Opaque, Vector3.One, true);
+                if (j is { Couleur.Length: > 0 }) { s.Couleur = Image(j.Couleur, 1024, true, s, s.Rang); Vetir(s.M); }
+                s.Etat = Etat.La; (_change, _moteur.MatieresChangees) = (true, true);
+            });
+            return;
+        }
         if (Silhouettes.Couleur(s.Chemin, out var teinte, out var genre))
         {
             _prets.Enqueue(() => { (s.M.Teinte, s.M.Genre, s.M.Prete, s.M.Vive) = (teinte, genre == '~' ? Genre.Transparent : Genre.Opaque, true, genre == '!'); s.Etat = Etat.La; (_change, _moteur.MatieresChangees) = (true, true); });
@@ -454,7 +524,7 @@ public sealed class Chargeur : IDisposable
             m.Teinte = Teintes.De(s.Chemin);
             if (j is not null && m.Genre != Genre.Rien)
             {
-                var taille = s.Chemin.Contains("LandscapeStreamingProxy") ? 1024 : s.Loin ? Math.Min(512, TailleTextures) : TailleTextures;
+                var taille = s.Chemin.Contains("LandscapeStreamingProxy") ? 1024 : s.Loin ? Math.Min(512, TailleTextures) : Utile(s.Rang, 0, Serre); s.Taille = taille;
                 if (j.Couleur == "" && j.Opacite == "") { if (j.Teinte is { } t) m.Teinte = new(t[0], t[1], t[2]); m.Prete = true; }
                 if (j.Couleur != "") s.Couleur = Image(j.Couleur, taille, j.Motif is null, s, s.Rang);
                 if (j.Opacite != "" && (j.Opacite != j.Couleur || j.Canal != "a")) s.Opacite = Image(j.Opacite, taille, false, s, s.Rang);
@@ -472,6 +542,14 @@ public sealed class Chargeur : IDisposable
         });
     }
 
+    private readonly ConcurrentDictionary<int, bool> _sols = new(); // images du sol demandees, et si quelqu'un s'en occupe
+    private void LireSol(int k)
+    {
+        if (!_sols.TryUpdate(k, true, false)) return;
+        try { var (i, moyenne) = _textures.PourSol(Sol.Chemin(Sol.Images[k])); _prets.Enqueue(() => _moteur.PoserSol(k, i, moyenne)); }
+        catch (Exception e) { Serilog.Log.Warning(e, "Image de sol illisible : {Nom}", Sol.Images[k]); }
+    }
+
     private TextureSuivie Image(string chemin, int taille, bool enCouleur, MatiereSuivie s, float rang)
     {
         var t = _images.GetOrAdd((chemin, taille, enCouleur), k => new TextureSuivie { Chemin = chemin, Taille = taille, EnCouleur = enCouleur, Rang = rang });
@@ -487,8 +565,14 @@ public sealed class Chargeur : IDisposable
         try { i = _textures.PourCarte(t.Chemin, t.Taille, t.EnCouleur); } catch (Exception e) { Serilog.Log.Debug(e, "Texture illisible : {Chemin}", t.Chemin); }
         _prets.Enqueue(() =>
         {
-            if (i is not null) t.T = _moteur.Ranger(i);
-            t.Etat = i is null ? Etat.Rate : Etat.La;
+            if (i is not null && (t.T = _moteur.Ranger(i)) is null)
+            {
+                // Plus de place sur la carte graphique : une image plus petite vaut mieux qu'une tache noire, et on retient la limite.
+                BudgetTextures = Math.Min(BudgetTextures, _moteur.OctetsImages * 9 / 10); _budget = Math.Min(_budget, BudgetTextures);
+                if (i.Niveaux.Length > 3) t.T = _moteur.Ranger(i with { Niveaux = i.Niveaux[2..] });
+            }
+            if (i is not null) { var (l, h, _) = i.Niveaux[0]; _poids[t.Chemin] = (i.Niveaux.Sum(n => n.D.Length) / 1.34f / l / h, Math.Max(l, h) < t.Taille ? Math.Max(l, h) : 4096); }
+            t.Etat = t.T is null ? Etat.Rate : Etat.La;
             foreach (var m in t.Pour) Vetir(m);
         });
     }
@@ -535,7 +619,11 @@ public sealed class Chargeur : IDisposable
         Milieu = (e.Bas + e.Haut) / 2, Rayon = (e.Haut - e.Bas).Length() / 2,
     };
 
-    private Modele Modele(string chemin) => _tous.GetOrAdd(chemin, c => new Modele(c));
+    private Modele Modele(string chemin) => _tous.GetOrAdd(Verser(chemin), c => new Modele(c));
+    // Un modele importe porte la version de son fichier : une nouvelle version est un autre modele, et l'ancienne s'en va d'elle-meme.
+    private readonly ConcurrentDictionary<string, string> _verses = new(StringComparer.OrdinalIgnoreCase);
+    private string Verser(string chemin) => Perso.Est(chemin) ? _verses.GetOrAdd(chemin, _jeu.Perso.Verser) : chemin;
+    public void OublierImportes() => _verses.Clear();
 
     private static int Famille(string nature) => nature switch { "vivants" => 6, "vegetation" => 1, "roches" => 2, "eau" => 3, "aides" => Invisible, _ => 0 };
 
@@ -559,19 +647,22 @@ public sealed class Chargeur : IDisposable
                 if (_jeu.Emprise(p.CheminMesh) is { } e) { var (m, d) = e.Dans(t); (mx, my, r) = (m.X, m.Y, MathF.Max(d.X, MathF.Max(d.Y, d.Z)) / 100); }
                 var famille = Famille(Zone.Nature(p));
                 if (famille == Invisible && !p.Bloque) continue;
-                Mettre(En(mx, my), Modele(p.CheminMesh), p.Habits, famille, p.Bloque, Placer(t), r, morceau ? p.Parent : p.Cle, rang);
+                var modele = Modele(p.CheminMesh);
+                // Un chemin n'existe pas au-dessus du sol : le jeu l'y imprime.
+                if (Sol.EstChemin(p.CheminMesh) && p.Visible) (modele, famille) = (Unique("chemin", p.CheminMesh, t, () => Sol.Chemin(_jeu, n.Fiche.Chemin, p.CheminMesh, p.Monde), null), Courbes);
+                Mettre(En(mx, my), modele, p.Habits, famille, p.Bloque, Placer(t), r, morceau ? p.Parent : p.Cle, rang);
             }
             foreach (var s in c.Terrains)
             {
                 var (t, v) = (Niveau.Fois(s.Monde, pose), s);
-                var m = Unique("sol", s.Nom, t, () => Forme.DuSol(_jeu.Composant<ULandscapeComponent>(v.Niveau, v.Numero)), t);
+                var m = Unique("sol2", s.Nom, t, () => Sol.Dalle(_jeu.Composant<ULandscapeComponent>(v.Niveau, v.Numero), t), t);
                 var milieu = t.TransformPosition(new FVector(s.Cote / 2f, s.Cote / 2f, 0));
                 Mettre(En(milieu.X, milieu.Y), m, "", Terrain, false, Placer(t), s.Cote * MathF.Abs(t.Scale3D.X) / 100);
             }
             foreach (var s in c.Courbes)
             {
                 var (t, v) = (Niveau.Fois(s.Monde, pose), s);
-                var m = Unique("courbe", s.Nom, t, () => { using var dto = new StaticMeshDto(_jeu.Composant<USplineMeshComponent>(v.Niveau, v.Numero), EMeshQuality.Highest); return Forme.De(dto).Habiller(v.Habits); }, null);
+                var m = Unique("courbe2", s.Nom, t, () => Sol.Courbe(_jeu, v, v.Monde), null);
                 Mettre(En(t.Translation.X, t.Translation.Y), m, "", Courbes, false, Placer(t), 5);
             }
             foreach (var r in c.Reperes)
@@ -586,6 +677,14 @@ public sealed class Chargeur : IDisposable
             }
             n.Lots = [.. cases.Select(k => Finir(k.Value, k.Key.Item1, k.Key.Item2, false))];
             foreach (var l in n.Lots) l.Niveau = n.Fiche.Chemin;
+            foreach (var s in c.Terrains)
+            {
+                // Un champ sans un seul objet a tout de meme son sol : la copie lointaine doit s'y effacer aussi.
+                var t = Niveau.Fois(s.Monde, pose); var (a, b) = (t.TransformPosition(new FVector(0, 0, 0)), t.TransformPosition(new FVector(s.Cote, s.Cote, 0))); var (x0, x1, y0, y1) = (MathF.Min(a.X, b.X) / 100, MathF.Max(a.X, b.X) / 100, MathF.Min(a.Y, b.Y) / 100, MathF.Max(a.Y, b.Y) / 100);
+                var k = ((int) MathF.Floor((x0 + x1) / 100), (int) MathF.Floor((y0 + y1) / 100)); if (n.Lots.FirstOrDefault(l => (l.X, l.Y) == k) is not { } lot) continue;
+                var l2 = new List<(int, int)>(lot.Sols); for (var x = (int) MathF.Floor(x0 / 50); x <= x1 / 50; x++) for (var y = (int) MathF.Floor(y0 / 50); y <= y1 / 50; y++) if (x * 50 + 25 >= x0 && x * 50 + 25 <= x1 && y * 50 + 25 >= y0 && y * 50 + 25 <= y1) l2.Add((x, y));
+                lot.Sols = [.. l2];
+            }
             n.Etat = Etat.La;
         }
         catch (Exception e) { n.Etat = Etat.Rate; Serilog.Log.Warning(e, "Niveau illisible : {Chemin}", n.Fiche.Chemin); }
@@ -640,7 +739,7 @@ public sealed class Chargeur : IDisposable
     }
     private readonly ConcurrentDictionary<string, (Vector3 Bas, Vector3 Haut)?> _boites = new();
     /// <summary>La boite exacte d'un modele, dans son repere, en metres. Lit le modele s'il le faut. null s'il n'a pas de geometrie.</summary>
-    public (Vector3 Bas, Vector3 Haut)? BoiteDe(string modele) => _boites.GetOrAdd(modele, c =>
+    public (Vector3 Bas, Vector3 Haut)? BoiteDe(string modele) => _boites.GetOrAdd(Verser(modele), c =>
     {
         if (c.StartsWith('~')) return Silhouettes.Boite(c);
         byte[] o; try { o = _modeles.Lire(c, 0); } catch (Exception e) { Serilog.Log.Debug(e, "Modele illisible : {Chemin}", c); return null; }
@@ -932,14 +1031,15 @@ public sealed class Chargeur : IDisposable
         for (var i = 0; i < 100 && !_carresLus; i++) Thread.Sleep(50); // les premiers sols attendent le plan du monde
         var c = (m.Bas + m.Haut) / 2; var e = Placer(pose); var w = Vector3.Transform(c * e.E, e.Q) + e.P;
         var k = _carres.FirstOrDefault(k => k.Sol != "" && w.X * 100 >= k.X0 && w.X * 100 <= k.X1 && w.Z * 100 >= k.Y0 && w.Z * 100 <= k.Y1);
-        if (k?.Peinture.Value is not { } p) { m.Parties = [.. m.Parties.Select(x => x with { Matiere = "terrain" })]; return; }
+        if (k?.Peinture.Value is not { } p) return;
+        if (m.Parties.All(x => !x.Matiere.StartsWith(Sol.Prefixe, StringComparison.Ordinal))) return;
         for (var i = 0; i < m.Sommets.Length; i++)
         {
             ref var s = ref m.Sommets[i];
             var v = Vector3.Transform(new Vector3(s.X, s.Y, s.Z) * e.E, e.Q) + e.P;
             (s.U, s.V) = ((float) (p.U[0] * v.X + p.U[1] * v.Z + p.U[2]), (float) (p.V[0] * v.X + p.V[1] * v.Z + p.V[2]));
         }
-        m.Parties = [.. m.Parties.Select(x => x with { Matiere = p.Matiere })];
+        m.Parties = [.. m.Parties.Select(x => x with { Matiere = x.Matiere + "|" + p.Matiere })];
     }
 
     public void Dispose() { _fin.Cancel(); foreach (var t in _fils) t.Join(500); }

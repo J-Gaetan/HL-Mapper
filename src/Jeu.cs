@@ -20,11 +20,13 @@ public sealed class Jeu : IDisposable
     private readonly Coffre _coffreEmprises;
     public readonly DefaultFileProvider Fichiers;
     public readonly string DossierPaks;
+    /// <summary>Les modeles importes par l'utilisateur, qui se lisent comme ceux du jeu.</summary>
+    public readonly Perso Perso;
     public readonly string Signature, SignatureNiveaux; // la seconde change quand la lecture des niveaux change : les modeles deja convertis restent valables
 
     public Jeu(Reglages r)
     {
-        var paks = DossierPaks = r.DossierPaks();
+        var paks = DossierPaks = r.DossierPaks(); Perso = new Perso(r.Sortie);
         if (!Enum.TryParse<EGame>(r.Version, out var version)) throw new Probleme($"Version inconnue : {r.Version}");
         // Classes propres au jeu : ce sont des composants places comme les autres.
         foreach (var c in new[] { "AkComponent", "AkPortalComponent", "AkRoomComponent", "WorldFXAudioComponent", "WorldFXComponent", "WorldFXPresetComponent", "PathComponent", "StationComponent", "AvaInsideVolumeComponent" })
@@ -98,7 +100,7 @@ public sealed class Jeu : IDisposable
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Emprise?> _emprises = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Volume d'un modele, en cm, autour de son point d'ancrage ; null pour ce qui n'est pas un modele fixe lisible.</summary>
-    public Emprise? Emprise(string chemin) => chemin == "" ? null : _emprises.GetOrAdd(chemin, c =>
+    public Emprise? Emprise(string chemin) => chemin == "" ? null : HLExtracteur.Perso.Est(chemin) ? EmprisePerso(chemin) : _emprises.GetOrAdd(chemin, c =>
     {
         if (_coffreEmprises.Lire(c) is { } garde)
             return garde.Length < 24 ? null : new Emprise(Lu(garde, 0), Lu(garde, 12));
@@ -114,6 +116,8 @@ public sealed class Jeu : IDisposable
         _coffreEmprises.Ecrire(c, octets);
         return e;
     });
+
+    private Emprise? EmprisePerso(string chemin) { try { return Perso.Emprise(chemin); } catch (Probleme) { return null; } }
 
     private static CUE4Parse.UE4.Objects.Core.Math.FVector Lu(byte[] o, int i) => new(BitConverter.ToSingle(o, i), BitConverter.ToSingle(o, i + 4), BitConverter.ToSingle(o, i + 8));
 

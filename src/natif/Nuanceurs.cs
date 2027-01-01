@@ -109,7 +109,7 @@ public static class Nuanceurs
             vNormale = tourner(o.q, n / max(abs(o.e.xyz), 1e-5) * sign(o.e.xyz + 1e-9)); vUv = uv;
             vMatiere = commande[seau + gl_DrawIDARB].matiere; uint cle = floatBitsToUint(o.e.w); vLoin = (lot[cle & 0x3fffffffu] & 2u) | (cle >> 31);
             gl_Position = vue * vec4(vPos, 1.0); gl_ClipDistance[0] = coupe - vPos.y - oeil.y;
-            if (vLoin != 0u) gl_Position.z *= 0.9985; // la copie lointaine reste derriere le vrai decor
+            if (vLoin != 0u) gl_Position.z *= (cle >> 31) != 0u ? 0.9985 : 0.985; // la copie lointaine reste derriere le vrai decor, meme la ou elle est un peu plus haute que lui ; un plan d'eau, lui, doit couvrir son fond
         #ifdef CHOIX
             vObjet = vLoin != 0u ? 0u : numero + 1u;
             if (saute != 0 && (cle & 0x40000000u) != 0u) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
@@ -123,7 +123,7 @@ public static class Nuanceurs
         """;
 
     /// <summary>genre : 0 opaque, 1 decoupe, 2 marque posee, 3 transparent, 4 hitbox.</summary>
-    public static string Pixels(int genre, bool loin, bool choix = false, bool mele = false) => Commun + $"#define GENRE {genre}\n{(loin ? "#define LOIN\n" : "")}{(choix ? "#define CHOIX\n" : "")}{(mele ? "#define MELE\n" : "")}" + """
+    public static string Pixels(int genre, bool loin, bool choix = false, bool mele = false, bool sol = false) => Commun + $"#define GENRE {genre}\n{(loin ? "#define LOIN\n" : "")}{(choix ? "#define CHOIX\n" : "")}{(mele ? "#define MELE\n" : "")}{(sol ? "#define SOL\n" : "")}" + """
         layout(location = 0) in vec3 vPos; layout(location = 1) in vec3 vNormale; layout(location = 2) in vec2 vUv; layout(location = 3) flat in uint vMatiere; layout(location = 4) flat in uint vLoin;
         layout(std430, binding = 11) readonly buffer B11 { Matiere matiere[]; };
         layout(binding = 0) uniform sampler2DArray couleur; layout(binding = 1) uniform sampler2DArray opacite; layout(binding = 3) uniform sampler2D couverture;
@@ -149,6 +149,42 @@ public static class Nuanceurs
             return s;
         }
         #endif
+        #ifdef SOL
+        layout(location = 7) in vec4 vPeinture;
+        struct Aspect { vec4 pose; vec4 pres; vec4 loin; }; // image et repetitions par metre, de pres puis de loin ; couleurs moyennes, et si l'image est la (2 : posee aussi sur les cotes)
+        layout(std430, binding = 12) readonly buffer B12 { Aspect aspects[]; };
+        layout(binding = 5) uniform sampler2DArray sols;
+        vec3 etaler(float image, float tuile, bool raide, vec3 p, vec3 n, vec3 dx, vec3 dy) {
+            p *= tuile; dx *= tuile; dy *= tuile;
+            if (!raide) return textureGrad(sols, vec3(p.xz, image), dx.xz, dy.xz).rgb;
+            vec3 k = max(abs(n) - 0.35, 0.0), s = vec3(0.0); k /= max(k.x + k.y + k.z, 1e-4);
+            if (k.x > 0.01) s += k.x * textureGrad(sols, vec3(p.zy, image), dx.zy, dy.zy).rgb;
+            if (k.z > 0.01) s += k.z * textureGrad(sols, vec3(p.xy, image), dx.xy, dy.xy).rgb;
+            if (k.y > 0.01) s += k.y * textureGrad(sols, vec3(p.xz, image), dx.xz, dy.xz).rgb;
+            return s;
+        }
+        // Les aspects du sol doses par la peinture des sommets, puis ramenes a la couleur que le jeu donne a cet endroit vu de loin.
+        vec3 peindreSol(Matiere M, vec3 grand) {
+            vec3 p = vPos + oeil, n = normalize(vNormale), dx = dFdx(vPos), dy = dFdy(vPos); float d = length(vPos), loin = smoothstep(12.0, 70.0, d);
+            float w[5] = float[5](max(1.0 - dot(vPeinture, vec4(1.0)), 0.0), vPeinture.x, vPeinture.y, vPeinture.z, vPeinture.w);
+            float a[5] = float[5](M.motif[0].x, M.motif[0].y, M.motif[0].z, M.motif[0].w, M.motif[1].x);
+            vec3 c = vec3(0.0), m = vec3(0.0); float somme = 0.0;
+            for (int i = 0; i < 5; i++) {
+                if (w[i] < 0.012) continue;
+                Aspect A = aspects[int(a[i])]; if (A.pres.w < 0.5) continue;
+                bool raide = A.pres.w > 1.5; float l = A.loin.w < 0.5 ? 0.0 : loin;
+                vec3 t = vec3(0.0), u = mix(A.pres.rgb, A.loin.rgb, l);
+                if (l < 0.99) t += (1.0 - l) * etaler(A.pose.x, A.pose.y, raide, p, n, dx, dy);
+                if (l > 0.01) t += l * etaler(A.pose.z, A.pose.w, raide, p, n, dx, dy);
+                // Ce qui depasse passe devant : cailloux et brins clairs ressortent a la limite de deux aspects.
+                float g = w[i] * (0.35 + dot(t, vec3(0.333)) / max(dot(u, vec3(0.333)), 0.004)); g *= g;
+                c += g * t; m += g * u; somme += g;
+            }
+            if (somme < 1e-6) return grand.r < 0.0 ? vec3(0.19, 0.16, 0.10) : grand;
+            c /= somme; m /= somme;
+            return grand.r < 0.0 ? c : c * clamp(grand / max(m, vec3(0.006)), 0.3, 3.2);
+        }
+        #endif
         void main() {
             Matiere M = matiere[vMatiere]; uint f = M.i.z; vec4 c = vec4(M.teinte.rgb, 1.0);
         #ifdef MELE
@@ -159,6 +195,10 @@ public static class Nuanceurs
         #ifdef LOIN
             if (vLoin == 2u && texelFetch(couverture, ivec2(floor((vPos.xz + oeil.xz) / 50.0)) + 512, 0).r > 0.5) discard; // le vrai decor est la
         #endif
+        #ifdef SOL
+            vec3 grand = (f & 1u) != 0u ? textureGrad(couleur, vec3(vUv, float(M.i.x)), dFdx(vUv), dFdy(vUv)).rgb : vec3(-1.0);
+            c.rgb = sansTexture == 0 ? peindreSol(M, grand) : vec3(0.32, 0.27, 0.19);
+        #else
             if ((f & 1u) != 0u) {
                 vec4 t = textureGrad(couleur, vec3(uv, float(M.i.x)), dx, dy);
         #ifdef MELE
@@ -170,10 +210,14 @@ public static class Nuanceurs
                 if ((f & 16u) != 0u) { float r = length(vUv - 0.5); c.rgb = mix(M.motif[0].rgb, c.rgb, smoothstep(0.13, 0.15, r)) * smoothstep(0.045, 0.06, r); }
                 if ((f & 32u) != 0u) c.a = t.a;
             }
+        #endif
             if ((f & 2u) != 0u) c.a = textureGrad(opacite, vec3(uv, float(M.i.y)), dx, dy)[(f >> 8) & 3u];
             if ((f & 64u) != 0u) c.a = 1.0 - c.a; // masque des arbres lointains : blanc autour
             if ((f & 2048u) != 0u) c.a *= smoothstep(0.5, 0.2, length(fract(vUv) - 0.5));
         #ifdef MELE
+            if ((f & 32768u) != 0u) { // chemin imprime dans le sol : il s'efface sur ses bords et a ses deux bouts
+                float b = min(vUv.x, 1.0 - vUv.x); if ((f & 2u) != 0u) c.a = smoothstep(0.08, 0.5, c.a);
+                c.a *= smoothstep(0.0, 0.22, b) * vPeinture.r; }
             if (M.i.w != 0u && sansTexture == 0) { // mousse, salissure, seconde brique : memes regles que le jeu
                 vec3 N = normalize(vNormale); float e = M.motif[0].b, m = (f & 8192u) != 0u ? textureGrad(opacite, vec3(vUv * e, float(M.i.y)), dx0 * e, dy0 * e)[int(M.motif[0].a)] : 0.0;
                 uint debut = M.i.w & 0xffffffu, nb = M.i.w >> 24; float face = abs(dot(N, normalize(vPos)));
@@ -199,7 +243,10 @@ public static class Nuanceurs
             numero = vObjet; if (GENRE >= 2 && GENRE < 4 && c.a < 0.12) discard;
         #else
             if (parNiveau != 0 && vTeinte != 0u && GENRE < 4) { vec3 t = vec3(vTeinte & 255u, (vTeinte >> 8) & 255u, (vTeinte >> 16) & 255u) / 255.0; c.rgb = 0.12 + 0.7 * t * t; }
-            vec3 n = normalize(vNormale); if (dot(n, vPos) > 0.0) n = -n;
+            vec3 n = normalize(vNormale);
+        #ifndef SOL
+            vec3 face = cross(dFdx(vPos), dFdy(vPos)); if (dot(n, face) * dot(face, vPos) > 0.0) n = -n; // l'envers d'une face : on le juge sur la face elle-meme, pas sur sa normale adoucie
+        #endif
             vec3 lumiere = soleil * max(dot(n, soleilVers), 0.0) + mix(vec3(0.205, 0.168, 0.120), vec3(0.807, 0.880, 0.913), n.y * 0.5 + 0.5) * ciel;
             for (int i = 0; i < nbLampes; i++) { // place et portee, couleur et cosinus du bord, direction et cosinus du coeur
                 vec3 v = lampes[i].xyz - vPos; float d = length(v), p = lampes[i].w; if (d >= p) continue;

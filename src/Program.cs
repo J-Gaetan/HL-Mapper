@@ -28,6 +28,7 @@ internal sealed class Appli
           index                                 lit tous les niveaux du jeu (long, une seule fois)
           niveaux <texte>                       cherche des niveaux par leur nom
           verifier <scan.json>                  compare un scan fait en jeu avec les fichiers
+          importer <modele.glb>                 ajoute un modele fait dans Blender a tes modeles
           regler jeu|sortie|aes|mappings <valeur>
           quitter
         """;
@@ -87,6 +88,7 @@ internal sealed class Appli
                 case "image": File.WriteAllBytes(libres[1], new Textures(new Matieres(J)).Png(libres[0])); break; // mise au point
                 case "modeles": ControleModeles.Lancer(J, libres[0], libres.Count > 1 ? int.Parse(libres[1]) : 150); break; // mise au point
                 case "decrire": Controle.Decrire(J, libres[0], libres[1]); break; // mise au point
+                case "importer": { var f = string.Join(' ', libres); var (x, existe, _) = J.Perso.Importer(File.ReadAllBytes(f), Path.GetFileNameWithoutExtension(f), Path.GetFullPath(f), options.ContainsKey("remplacer") ? "remplacer" : ""); Console.WriteLine(existe ? "Il y a deja un modele de ce nom : ajoute --remplacer." : $"{x!.Chemin}, {x.Forme.Sommets} sommets, {x.Forme.Indices.Length / 3} triangles, {x.Forme.Sections.Count} matieres, {x.Glb.Images.Count} images"); foreach (var n in existe ? [] : Perso.Notes(x!)) Console.WriteLine("  " + n); break; }
                 case "aide": Console.WriteLine(Aide); break;
                 default: throw new Probleme($"Commande inconnue : {mots[0]}. Tape : aide");
             }

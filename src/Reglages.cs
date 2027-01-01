@@ -18,6 +18,8 @@ public class Reglages
     public bool GarderMurs { get; set; }
     /// <summary>Serveur sur une autre machine : prend le pas sur Ressources.</summary>
     public Distant Distant { get; set; } = new();
+    /// <summary>Dossier d'Unreal Engine 4.27, s'il n'est pas a sa place habituelle. Il convertit les modeles importes.</summary>
+    public string Unreal { get; set; } = "";
     public string Version { get; set; } = "GAME_HogwartsLegacy";
 
     private static readonly JsonSerializerOptions Format = new() { WriteIndented = true };

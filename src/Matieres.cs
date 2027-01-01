@@ -1,3 +1,4 @@
+using CUE4Parse_Conversion.Textures;
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using CUE4Parse.UE4.Assets.Exports.Material;
@@ -10,7 +11,7 @@ using CUE4Parse.UE4.Objects.UObject;
 namespace HLExtracteur;
 
 /// <summary>Ce qu'il faut pour montrer un materiau du jeu. Echelle : combien de fois l'image se repete. Force : multiplie la transparence. Cadre : partie de l'image a montrer (debut et taille). Rond : s'efface vers les bords. Delave : part de gris ajoutee, negative pour des couleurs plus vives. Opacite : texture et canal ou lire la transparence. Motif : quatre couleurs (fond, puis rouge, vert et bleu de l'image).</summary>
-public sealed record Matiere(string Chemin, string Couleur, string Normale, string Mro, string OrdreMro, string Opacite, string Canal, float[]? Teinte, string Fond, float Seuil, bool DeuxFaces, bool Gris = false, float[]? Iris = null, float[]? Motif = null, float Echelle = 1, float Delave = 0, float Force = 1, float[]? Cadre = null, bool Rond = false, Couche[]? Couches = null, string Masque = "", string CanalMasque = "", float EchelleMasque = 1, float Monde = 0, float Serre = .57f)
+public sealed record Matiere(string Chemin, string Couleur, string Normale, string Mro, string OrdreMro, string Opacite, string Canal, float[]? Teinte, string Fond, float Seuil, bool DeuxFaces, bool Gris = false, float[]? Iris = null, float[]? Motif = null, float Echelle = 1, float Delave = 0, float Force = 1, float[]? Cadre = null, bool Rond = false, Couche[]? Couches = null, string Masque = "", string CanalMasque = "", float EchelleMasque = 1, float Monde = 0, float Serre = .57f, bool Allee = false)
 {
     /// <summary>Les arbres lointains, images posees en croix, ont un masque a l'envers : noir la ou il y a l'arbre.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Inverse { get; } = Regex.IsMatch(Opacite, @"/T_CC_\w+_A\.", RegexOptions.IgnoreCase);
@@ -25,6 +26,8 @@ public sealed record Matiere(string Chemin, string Couleur, string Normale, stri
 /// <summary>Resout les materiaux du jeu : chaque instance redefinit une partie de son parent.</summary>
 public sealed class Matieres(Jeu jeu)
 {
+    public Jeu Jeu => jeu;
+
     private sealed class Brut
     {
         public readonly Dictionary<string, string> Textures = new(StringComparer.OrdinalIgnoreCase);
@@ -58,6 +61,7 @@ public sealed class Matieres(Jeu jeu)
     /// <summary>"chemin#F0A8" : la matiere sur un objet peint d'une seule couleur, quatre chiffres pour rouge, vert, bleu et alpha.</summary>
     public Matiere Lire(string chemin) => _matieres.GetOrAdd(chemin, c =>
     {
+        if (Perso.Est(c)) return jeu.Perso.Matiere(c.Split('#', '@')[0]);
         if (c.IndexOf('#') is >= 0 and var diese) return Melanges.Peindre(Lire(c[..diese]), c[(diese + 1)..]);
         if (c.IndexOf('@') is >= 0 and var a) // une image parmi celles d'un materiau qui en range des dizaines : voir Section.Ranger
         {
@@ -65,7 +69,7 @@ public sealed class Matieres(Jeu jeu)
             return image == "" || Vide(image) ? new Matiere(c, "", "", "", "MRO", "", "", null, "rien", .333f, false) : new Matiere(c, image, "", "", "MRO", AvecAlpha(image) ? image : "", "a", null, AvecAlpha(image) ? "masque" : "opaque", b!.Seuil > 0 ? b.Seuil : .333f, true);
         }
         if (Section.Range(c)) return new Matiere(c, "", "", "", "MRO", "", "", null, "rien", .333f, false); // sans numero, on ne sait pas quelle image
-        var cle = "6:" + c; // a changer quand la lecture des materiaux change
+        var cle = "8:" + c; // a changer quand la lecture des materiaux change
         if (jeu.CoffreMatieres.Lire(cle) is { } garde && System.Text.Json.JsonSerializer.Deserialize<Matiere>(garde) is { } connue) return connue;
         var m = Resoudre(c);
         jeu.CoffreMatieres.Ecrire(cle, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(m));
@@ -129,17 +133,24 @@ public sealed class Matieres(Jeu jeu)
             if (opacite != "") canal = "r";
             else if (b.Textures.GetValueOrDefault("DAO Mask", "") is { Length: > 0 } meches && !Vide(meches)) (opacite, canal) = (meches, "g"); // cheveux : profondeur, alpha, occlusion
             else if (b.Textures.GetValueOrDefault("TVOA Mask", "") is { Length: > 0 } poils && !Vide(poils)) (opacite, canal) = (poils, "a"); // fourrure
-            else if (Regex.IsMatch(nomMro, "[MS]ROA", RegexOptions.IgnoreCase) && AvecAlpha(mro)) (opacite, canal) = (mro, "a");
+            // Certains feuillages gardent leur decoupe avec la couleur, et autre chose dans l'alpha de l'image de surface : seule une vraie decoupe a des trous.
+            else if (Regex.IsMatch(nomMro, "[MS]ROA", RegexOptions.IgnoreCase) && AvecAlpha(mro) && (Troue(mro) || couleur == "" || !AvecAlpha(couleur) || !Troue(couleur))) (opacite, canal) = (mro, "a");
             else if (couleur != "" && AvecAlpha(couleur)) (opacite, canal) = (couleur, "a");
         }
         // Vetements : l'image ne donne que le relief du tissu, en gris ; le jeu y ajoute des etoffes choisies ailleurs.
         var gris = couleur != "" && b.Textures.ContainsKey("Swatch_Diffuse[0]") && EnGris(couleur);
-        // Chemins peints sur le sol : une image de terre, et la forme du chemin a part.
-        float[]? chemise = null;
-        if (b.Maitre.Contains("VirtualTexturingPaths", StringComparison.OrdinalIgnoreCase) && textures.GetValueOrDefault("Path_Shape_Mask", "") is { Length: > 0 } trace)
-            (fond, opacite, canal, couleur, chemise) = ("decal", trace, "r", textures.GetValueOrDefault("Base_Colour", couleur), Vecteur("Path_Tint") is { } c ? [c.R, c.G, c.B] : null);
+        // Chemins imprimes dans le sol : une terre etalee sur le monde, la forme du chemin a part, et la peinture des sommets qui l'efface aux deux bouts.
+        float[]? chemise = null; var (allee, etale) = (Sol.EstPeauDeChemin(chemin), 0f);
+        if (allee)
+        {
+            fond = "decal";
+            if (b.Maitre.Contains("Simple", StringComparison.OrdinalIgnoreCase)) couleur = textures.GetValueOrDefault("Albedo", couleur); // ornieres : l'image a sa propre decoupe
+            else if (b.Maitre.Contains("SingleLayer", StringComparison.OrdinalIgnoreCase)) (couleur, opacite, canal, etale) = (textures.GetValueOrDefault("Albedo", couleur), "", "", 4); // traces de pas, legeres
+            else if (textures.GetValueOrDefault("Path_Shape_Mask", "") is { Length: > 0 } trace) (opacite, canal, couleur, etale, chemise) = (trace, "r", textures.GetValueOrDefault("Base_Colour", couleur), 2, Vecteur("Path_Tint") is { } c ? [c.R, c.G, c.B] : null);
+            else (couleur, opacite, canal, etale) = (textures.GetValueOrDefault("Path D", couleur), textures.GetValueOrDefault("Path_Mask", b.TexturesMaitre.GetValueOrDefault("Path_Mask", "")), "r", 1 / Math.Clamp(Nombre("Path Tile", .2f), .05f, 1));
+        }
         var rond = fond == "decal" && opacite == "" && (b.Utiles?.Contains("Radial size") == true || b.Utiles?.Contains("Radial_gradient_position") == true);
-        var force = fond is "decal" or "transparent" ? Math.Clamp(Transparait.Aggregate(1f, (x, n) => x * Nombre(n, 1)), 0, 1.5f) : 1;
+        var force = allee ? b.Maitre.Contains("SingleLayer", StringComparison.OrdinalIgnoreCase) ? .55f : 1 : fond is "decal" or "transparent" ? Math.Clamp(Transparait.Aggregate(1f, (x, n) => x * Nombre(n, 1)), 0, 1.5f) : 1;
         // L'image est ensuite teintee, eclaircie, delavee et repetee par les reglages du materiau.
         var (teinte, echelle, delave) = ((float[]?) null, 1f, 0f);
         if (couleur != "" && motif is null && !gris)
@@ -164,7 +175,7 @@ public sealed class Matieres(Jeu jeu)
         if (melange?.Monde > 0) echelle = 1;
         return new Matiere(chemin, couleur, Prendre(NomsNormale), mro, (Regex.Match(mro[(mro.LastIndexOf('.') + 1)..] + " " + nomMro, "[MS]RO", RegexOptions.IgnoreCase) is { Success: true } o ? o.Value.ToUpperInvariant() : "MRO"),
             opacite, canal, teinte, fond, b.Seuil > 0 ? b.Seuil : .333f, b.DeuxFaces, gris, Iris(b), motif, echelle, delave, force, null, rond,
-            melange is { Couches.Count: > 0 } ? [.. melange.Couches] : null, melange?.Masque ?? "", melange?.Canal ?? "", melange?.EchelleMasque ?? 1, melange?.Monde ?? 0, melange?.Serre ?? .57f);
+            melange is { Couches.Count: > 0 } ? [.. melange.Couches] : null, melange?.Masque ?? "", melange?.Canal ?? "", melange?.EchelleMasque ?? 1, allee ? etale : melange?.Monde ?? 0, allee ? 0 : melange?.Serre ?? .57f, allee);
     }
 
     private const string TapisParDefaut = "/Game/Environment/Hogwarts/Meshes/Props/Rugs/Textures/T_Circular_Rug_01_MSK.T_Circular_Rug_01_MSK";
@@ -202,6 +213,18 @@ public sealed class Matieres(Jeu jeu)
     {
         try { return Texture(texture)?.Format is EPixelFormat.PF_DXT5 or EPixelFormat.PF_BC7 or EPixelFormat.PF_B8G8R8A8 or EPixelFormat.PF_DXT3; }
         catch (Exception e) { Serilog.Log.Warning(e, "Texture illisible : {Chemin}", texture); return false; }
+    }
+
+    /// <summary>L'alpha de cette image a-t-il des zones vides ?</summary>
+    private bool Troue(string texture)
+    {
+        try
+        {
+            if (Texture(texture)?.Decode(128) is not { } t || t.PixelFormat is not (EPixelFormat.PF_R8G8B8A8 or EPixelFormat.PF_B8G8R8A8)) return true;
+            var (vides, n) = (0, t.Width * t.Height); for (var i = 0; i < n; i++) if (t.Data[i * 4 + 3] < 50) vides++;
+            return vides > n / 100;
+        }
+        catch (Exception e) { Serilog.Log.Debug(e, "Texture illisible : {Chemin}", texture); return true; }
     }
 
     public UTexture2D? Texture(string chemin) => jeu.Objet(chemin) as UTexture2D;

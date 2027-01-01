@@ -5,7 +5,9 @@ export const el = (nom, props = {}, ...enfants) => { const e = Object.assign(doc
 export const CLE = new URLSearchParams(location.search).get('cle') || '';
 export const lire = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 export const retenir = (k, v) => { try { localStorage.setItem(k, v); } catch { /* stockage indisponible */ } };
-export const nomDe = (chemin) => chemin.split('.').pop();
+/** Noms d'origine des modeles importes, avec leurs accents. */
+export const titres = new Map();
+export const nomDe = (chemin) => titres.get(chemin) ?? chemin.split('.').pop();
 /** Materiaux remplaces d'un objet : "0=/Game/...|*=#F0A8" donne 0 -> chemin, et * -> couleur dont l'objet a ete repeint. */
 export const lireHabits = (h) => new Map((h || '').split('|').filter(Boolean).map((x) => { const i = x.indexOf('='), k = x.slice(0, i); return [k === '*' ? k : +k, x.slice(i + 1)]; }));
 export const ecrireHabits = (h) => [...h].sort((a, b) => (a[0] === '*') - (b[0] === '*') || a[0] - b[0]).map(([k, v]) => `${k}=${v}`).join('|');

@@ -73,7 +73,7 @@ public sealed unsafe partial class Vignettes : IDisposable
         if (f.Texture == 0 && f.Octets is { } o && _envoyees++ < 12) { f.Texture = Envoyer(0, Cote, Cote, o); f.Octets = null; }
         return (nint) f.Texture;
     }
-    public nint DeModele(string chemin, out bool vide) => Image1("m|" + chemin, () => [new Montre(chemin)], out vide);
+    public nint DeModele(string chemin, out bool vide) => Image1("m|" + (Perso.Est(chemin) ? _jeu.Perso.Verser(chemin) : chemin), () => [new Montre(chemin)], out vide);
     public nint DeMatiere(string chemin, out bool vide) => Image1("x|" + chemin, () => [new Montre("~boule", "0=" + chemin)], out vide);
 
     private static uint Envoyer(uint t, int l, int h, byte[] o)
@@ -90,7 +90,7 @@ public sealed unsafe partial class Vignettes : IDisposable
     /// <summary>Le modele choisi, qui tourne lentement ; on le fait tourner a la souris.</summary>
     public nint Tourner(string modele, string habits, int l, int h, Vector2 glisse, float molette)
     {
-        var t = Environment.TickCount64; var cle = modele + "|" + habits;
+        var t = Environment.TickCount64; if (Perso.Est(modele)) modele = _jeu.Perso.Verser(modele); var cle = modele + "|" + habits;
         if (glisse != Vector2.Zero) { _angle -= glisse.X * .01f; _haut = Math.Clamp(_haut + glisse.Y * .01f, -1.5f, 1.5f); _touche = t; }
         if (molette != 0) _zoom = Math.Clamp(_zoom * MathF.Exp(-molette * .12f), .25f, 3);
         if (_apercu != cle) { (_apercu, _solides, _angle, _haut, _zoom, _touche, Infos, ApercuVide, _pret) = (cle, null, .6f, .3f, 1, 0, "Lecture…", false, null); }
@@ -108,7 +108,7 @@ public sealed unsafe partial class Vignettes : IDisposable
                     if (s is null)
                     {
                         s = Solides([new Montre(modele, habits)], true); if (_apercu != cle) return; _solides = s; var (bas, haut) = Boite(s); var d = haut - bas; static string M(float v) => (MathF.Round(v * 100) / 100).ToString("0.##").Replace('.', ',');
-                        ApercuVide = s.Count == 0; Infos = ApercuVide ? "Ce modèle n'a rien à afficher." : $"{M(d.X)} × {M(d.Z)} × {M(d.Y)} m, {s.Sum(x => x.I.Length / 3):N0} triangles".Replace(' ', ' ');
+                        ApercuVide = s.Count == 0; Infos = ApercuVide ? "Ce modèle n'a rien à afficher." : $"{M(d.X)} × {M(d.Z)} × {M(d.Y)} m, {s.Sum(x => x.I.Length / 3).ToString("N0").Replace(',', ' ')} triangles".Replace(' ', ' ');
                     }
                     if (Dessiner(s, l, h, a, b, z, false) is { } i && _apercu == cle) { var r = new byte[l * h * 4]; i.CopyTo(r, 0); _pret = r; }
                 }
