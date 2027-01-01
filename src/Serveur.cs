@@ -186,11 +186,12 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
                 case "image": Fin(s, 200, "image/png", Image(Chemin(q.QueryString["c"]))); break;
                 case "zone": Fin(s, 200, "application/json", Json(Lire(Corps(q)))); break;
                 case "monde": Fin(s, 200, "application/json", Monde()); break;
-                case "projets": Fin(s, 200, "application/json", Json(Projets())); break;
-                case "projet" when ecriture: Fin(s, 200, "application/json", Json(Garder(Corps(q)))); break;
-                case "projet": Fin(s, 200, "application/json", File.ReadAllBytes(FichierProjet(q.QueryString["nom"] ?? ""))); break;
-                case "versions": Fin(s, 200, "application/json", Json(Versions(q.QueryString["nom"]))); break;
-                case "revenir" when ecriture: Fin(s, 200, "application/json", Json(Revenir(Corps(q)))); break;
+                case "projets": Fin(s, 200, "application/json", Json(_projets.Liste().Select(p => new { nom = p.Nom, date = p.Date.ToString("yyyy-MM-dd HH:mm") }))); break;
+                case "marque": Fin(s, 200, "application/json", Json(new { marque = _projets.Marque(q.QueryString["nom"]) })); break;
+                case "projet" when ecriture: Fin(s, 200, "application/json", Json(_projets.Garder(Corps(q)))); break;
+                case "projet": Fin(s, 200, "application/json", Json(_projets.Lire(q.QueryString["nom"]))); break;
+                case "versions": Fin(s, 200, "application/json", Json(_projets.Versions(q.QueryString["nom"]))); break;
+                case "revenir" when ecriture: Fin(s, 200, "application/json", Json(_projets.Revenir(Corps(q)))); break;
                 case "figure": Fin(s, 200, "application/json", Json(Figure(q.QueryString["id"], q.QueryString["corps"], q.QueryString["tenue"]))); break;
                 case "kits": Fin(s, 200, "application/json", Json(Kits())); break;
                 case "kit" when ecriture: Fin(s, 200, "application/json", Json(GarderKit(Corps(q)))); break;
@@ -555,98 +556,9 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
 
     // ---------------------------------------------------------------- projets
 
-    private string Dossier => Path.Combine(r.Sortie, "projets");
-
-    private static string Nom(string? nom) => nom is not null && Regex.IsMatch(nom, "^(?!(con|prn|aux|nul|com[0-9]|lpt[0-9])$)[a-z0-9][a-z0-9_-]{0,39}$") ? nom
-        : throw new Probleme("Nom de carte : minuscules, chiffres, - et _ seulement.");
-
-    private string FichierProjet(string nom)
-    {
-        var f = Path.Combine(Dossier, Nom(nom) + ".json");
-        return File.Exists(f) ? f : throw new Probleme($"Projet introuvable : {nom}");
-    }
-
-    private object Projets()
-    {
-        Directory.CreateDirectory(Dossier);
-        return new DirectoryInfo(Dossier).GetFiles("*.json").OrderByDescending(f => f.LastWriteTime)
-            .Select(f => new { nom = Path.GetFileNameWithoutExtension(f.Name), date = f.LastWriteTime.ToString("yyyy-MM-dd HH:mm") });
-    }
-
-    private object Garder(JsonObject projet)
-    {
-        var nom = Nom(projet["nom"]?.GetValue<string>());
-        lock (_verrou)
-        {
-            var f = Path.Combine(Dossier, nom + ".json");
-            Archiver(nom, projet["archiver"]?.GetValue<bool>() == true);
-            // Le brouillon devient un vrai projet : il part dans l'historique, la prochaine carte recommence a vide.
-            if (projet["depuis"]?.GetValue<string>() is { } depuis && Nom(depuis) != nom && File.Exists(Path.Combine(Dossier, depuis + ".json")))
-            {
-                Archiver(depuis, true);
-                File.Delete(Path.Combine(Dossier, depuis + ".json"));
-            }
-            projet.Remove("depuis"); projet.Remove("archiver");
-            Directory.CreateDirectory(Dossier);
-            Ecrire(f, projet);
-        }
-        return new { ok = true };
-    }
-
-    private string Copies(string nom) => Path.Combine(Dossier, "sauvegardes", nom);
-    private static DateTime? Instant(string version) => DateTime.TryParseExact(version, "yyyyMMdd-HHmmss", null, System.Globalization.DateTimeStyles.None, out var d) ? d : null;
-
-    /// <summary>Range une copie de l'etat enregistre : une toutes les cinq minutes au plus, sauf demande expresse.</summary>
-    private void Archiver(string nom, bool force)
-    {
-        var f = Path.Combine(Dossier, nom + ".json");
-        if (!File.Exists(f)) return;
-        var copies = Copies(nom);
-        Directory.CreateDirectory(copies);
-        var l = new DirectoryInfo(copies).GetFiles("*.json").Select(x => (x, d: Instant(Path.GetFileNameWithoutExtension(x.Name)))).Where(x => x.d is not null).OrderByDescending(x => x.d).ToList();
-        var ici = DateTime.Now;
-        if (!force && l.Count > 0 && ici - l[0].d!.Value < TimeSpan.FromMinutes(5)) return;
-        File.Copy(f, Path.Combine(copies, $"{ici:yyyyMMdd-HHmmss}.json"), true);
-        // Tout sur deux heures, puis une version par heure sur deux jours, puis une par jour.
-        var vus = new HashSet<string>();
-        foreach (var (x, d) in l)
-        {
-            var age = ici - d!.Value;
-            if (age < TimeSpan.FromHours(2)) continue;
-            var cle = age < TimeSpan.FromDays(2) ? $"{d:yyyyMMddHH}" : $"{d:yyyyMMdd}";
-            if (!vus.Add(cle) || age > TimeSpan.FromDays(90)) x.Delete();
-        }
-    }
-
-    private object Versions(string? nom)
-    {
-        nom = Nom(nom);
-        var d = new DirectoryInfo(Copies(nom));
-        if (!d.Exists) return Array.Empty<object>();
-        return d.GetFiles("*.json").Select(f => (f, d: Instant(Path.GetFileNameWithoutExtension(f.Name)))).Where(x => x.d is not null).OrderByDescending(x => x.d).Take(80).Select(x =>
-        {
-            var n = -1;
-            try { using var j = JsonDocument.Parse(File.ReadAllBytes(x.f.FullName)); n = j.RootElement.GetProperty("modifs").GetArrayLength(); }
-            catch (Exception e) when (e is JsonException or IOException or KeyNotFoundException or InvalidOperationException) { /* version illisible : on le dit dans la liste */ }
-            return new { version = Path.GetFileNameWithoutExtension(x.f.Name), date = x.d!.Value.ToString("yyyy-MM-dd HH:mm"), n };
-        }).ToList();
-    }
-
-    private object Revenir(JsonObject d)
-    {
-        var nom = Nom(d["nom"]?.GetValue<string>());
-        var version = d["version"]?.GetValue<string>() ?? "";
-        var f = Path.Combine(Copies(nom), version + ".json");
-        if (Instant(version) is null || !File.Exists(f)) throw new Probleme("Version introuvable.");
-        lock (_verrou)
-        {
-            var contenu = JsonNode.Parse(File.ReadAllText(f))!.AsObject();
-            Archiver(nom, true); // l'etat actuel reste dans la liste : on peut toujours y revenir
-            contenu["nom"] = nom;
-            Ecrire(Path.Combine(Dossier, nom + ".json"), contenu);
-        }
-        return new { ok = true };
-    }
+    private readonly Projets _projets = new(r.Sortie);
+    private static string Nom(string? nom) => HLExtracteur.Projets.Nom(nom);
+    private static void Ecrire(string fichier, JsonNode contenu) => HLExtracteur.Projets.Ecrire(fichier, contenu);
 
     // ---------------------------------------------------------------- kits
 
@@ -687,12 +599,6 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         var corbeille = Directory.CreateDirectory(Path.Combine(DossierKits, "retires")).FullName;
         File.Move(f, Path.Combine(corbeille, $"{Path.GetFileNameWithoutExtension(f)} {DateTime.Now:yyyyMMdd-HHmmss}.json"), true);
         return new { ok = true };
-    }
-
-    private static void Ecrire(string fichier, JsonNode contenu)
-    {
-        File.WriteAllText(fichier + ".tmp", contenu.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
-        File.Move(fichier + ".tmp", fichier, true);
     }
 
     private object Regler(JsonObject d)

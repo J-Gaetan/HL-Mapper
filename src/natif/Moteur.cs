@@ -115,7 +115,8 @@ public sealed unsafe class Moteur : IDisposable
     public bool ARanger = true, MatieresChangees = true;
 
     private readonly uint _trier, _tasser, _ciel, _fin, _pyramide, _videVao, _couverture;
-    private readonly uint[] _dessiner = new uint[10];
+    private readonly uint[] _dessiner = new uint[10], _reconnaitre = new uint[10];
+    private readonly uint _silhouette, _contour;
     private readonly Dictionary<(uint, string), int> _u = [];
     private readonly bool _compter;
 
@@ -153,7 +154,10 @@ public sealed unsafe class Moteur : IDisposable
         _pyramide = Gl.Programme("pyramide", (Gl.COMPUTE, Nuanceurs.Pyramide));
         _ciel = Gl.Programme("ciel", (Gl.VERTEX, Nuanceurs.PleinEcran), (Gl.FRAGMENT, Nuanceurs.Ciel));
         _fin = Gl.Programme("fin", (Gl.VERTEX, Nuanceurs.PleinEcran), (Gl.FRAGMENT, Nuanceurs.Fin));
-        for (var g = 0; g < 10; g++) _dessiner[g] = Gl.Programme($"dessin {g}", (Gl.VERTEX, Nuanceurs.Sommets), (Gl.FRAGMENT, Nuanceurs.Pixels(g % 5, g >= 5)));
+        for (var g = 0; g < 10; g++) _dessiner[g] = Gl.Programme($"dessin {g}", (Gl.VERTEX, Nuanceurs.Sommets(false)), (Gl.FRAGMENT, Nuanceurs.Pixels(g % 5, g >= 5)));
+        for (var g = 0; g < 10; g++) _reconnaitre[g] = Gl.Programme($"choix {g}", (Gl.VERTEX, Nuanceurs.Sommets(true)), (Gl.FRAGMENT, Nuanceurs.Pixels(g % 5, g >= 5, true)));
+        _silhouette = Gl.Programme("silhouette", (Gl.VERTEX, Nuanceurs.SilhouetteSommets), (Gl.FRAGMENT, Nuanceurs.SilhouettePixels));
+        _contour = Gl.Programme("contour", (Gl.VERTEX, Nuanceurs.PleinEcran), (Gl.FRAGMENT, Nuanceurs.Contour));
         uint v; Gl.CreateVertexArrays(1, &v); _videVao = v;
         _instances = Neuf((long) _places.Taille * sizeof(Instance));
         _lots = Neuf(_tailleLots * 4);
@@ -300,6 +304,23 @@ public sealed unsafe class Moteur : IDisposable
     }
     private int _dernier;
 
+    /// <summary>Change un objet deja pose, sans rien ranger : c'est ce qui rend un deplacement a la souris instantane.</summary>
+    public void Retoucher(int place, Instance i) => Gl.NamedBufferSubData(_instances, (nint) place * sizeof(Instance), sizeof(Instance), &i);
+
+    /// <summary>Cache ou remontre un objet pose, sans rien ranger.</summary>
+    public void Cacher(int place, uint groupe, bool cache) { var v = cache ? uint.MaxValue : groupe; Gl.NamedBufferSubData(_instances, (nint) place * sizeof(Instance) + 12, 4, &v); }
+
+
+    /// <summary>Retire un seul objet, sans toucher a son lot.</summary>
+    public void Rendre(int place, Instance i)
+    {
+        var rien = uint.MaxValue;
+        Gl.NamedBufferSubData(_instances, (nint) place * sizeof(Instance) + 12, 4, &rien);
+        _places.Rendre(place, 1);
+        var g = Groupes[(int) i.Groupe]; g.Total--; g.Modele.Poses--;
+        ARanger = true;
+    }
+
     public void Enlever(int lot, int debut, Instance[] l)
     {
         if (l.Length > 0)
@@ -322,6 +343,8 @@ public sealed unsafe class Moteur : IDisposable
     public Func<Groupe, Maillage, (MatiereNative[] L, bool Sur)> Habiller = null!;
     public Action<MatiereNative> Servir = null!;
     public MatiereNative MatiereHitbox = null!, MatierePrecise = null!, MatiereMur = null!;
+
+    public void RangerMaintenant() { Ranger(); if (MatieresChangees) EnvoyerMatieres(); }
 
     private void Ranger()
     {
@@ -514,6 +537,7 @@ public sealed unsafe class Moteur : IDisposable
         Gl.Disable(0x0B71);
         Gl.Disable(0x8DB9);
         Gl.UseProgram(_fin); Gl.BindTextureUnit(0, _couleurSimple); Gl.BindVertexArray(_videVao); Gl.DrawArrays(4, 0, 3);
+        Entourer(vue, oeil, l, h);
         Gl.Enable(0x8DB9);
         Gl.EndQuery(0x88BF);
         _tour++;
@@ -560,7 +584,7 @@ public sealed unsafe class Moteur : IDisposable
         Gl.MemoryBarrier(0x2000 | 0x40 | 0x1);
     }
 
-    private void Passer(Genre genre, Matrix4x4 vue, Vector3 oeil)
+    private void Passer(Genre genre, Matrix4x4 vue, Vector3 oeil, bool choix = false, bool saute = false)
     {
         uint courant = 0; var (page, tc, to) = (-1, -1, -1);
         var clarte = (Textures ? 1.75f : 1) * Clarte; // les textures du jeu sont sombres
@@ -568,7 +592,8 @@ public sealed unsafe class Moteur : IDisposable
         {
             var ((g, loin, pg, ec, eo), debut, fin) = _liste[i];
             if (g != genre) continue;
-            var prog = _dessiner[(int) genre + (loin ? 5 : 0)];
+            if (choix && loin && genre == Genre.Marque) continue;
+            var prog = (choix ? _reconnaitre : _dessiner)[(int) genre + (loin ? 5 : 0)];
             if (prog != courant)
             {
                 courant = prog;
@@ -578,6 +603,7 @@ public sealed unsafe class Moteur : IDisposable
                 Gl.BindBuffer(Gl.INDIRECT, _sortie); if (_compter) Gl.BindBuffer(Gl.PARAMETRES, _parSeau);
                 Gl.UniformMatrix4fv(U(prog, "vue"), 1, 0, (float*) &vue); V(prog, "oeil", oeil);
                 V(prog, "soleil", new Vector3(1, .88f, .70f) * 2.4f * clarte); V(prog, "ciel", new Vector3(1.9f) * clarte); V(prog, "brume", BrumeCouleur);
+                if (choix) Gl.Uniform1i(U(prog, "saute"), saute ? 1 : 0);
                 Gl.Uniform2f(U(prog, "porteeBrume"), Brume * .09f, Brume); Gl.Uniform1i(U(prog, "sansTexture"), Textures ? 0 : 1);
             }
             if (pg != page) Gl.BindVertexArray(_pages[page = pg].Vao);
@@ -603,13 +629,119 @@ public sealed unsafe class Moteur : IDisposable
         }
     }
 
+    // ---------------------------------------------------------------- ce qui est sous la souris
+
+    private uint _fboChoix, _objets2, _profondeur2; private int _cl, _ch;
+
+    /// <summary>Numero de chaque objet visible dans ce rectangle de l'image (0 : rien qui se choisisse), de bas en haut, et profondeur du point du milieu. A appeler apres Dessiner, avec la meme vue.</summary>
+    public (uint[] Objets, float Profondeur) Reconnaitre(int x, int y, int w, int h, Vector3 oeil, float lacet, float tangage, bool saute)
+    {
+        if (_nbCommandes == 0 || _l == 0) return ([], 0);
+        return Reconnaitre(x, y, w, h, _l, _h, VueProjection(lacet, tangage, _l, _h), oeil, saute);
+    }
+
+    private (uint[], float) Reconnaitre(int x, int y, int w, int h, int l, int hauteur, Matrix4x4 vue, Vector3 oeil, bool saute)
+    {
+        if (_cl != w || _ch != h)
+        {
+            uint a = _fboChoix, b = _objets2, c = _profondeur2, v;
+            if (a != 0) { Gl.DeleteFramebuffers(1, &a); Gl.DeleteRenderbuffers(1, &b); Gl.DeleteRenderbuffers(1, &c); }
+            Gl.CreateRenderbuffers(1, &v); _objets2 = v; Gl.NamedRenderbufferStorageMultisample(v, 0, 0x8236, w, h);
+            Gl.CreateRenderbuffers(1, &v); _profondeur2 = v; Gl.NamedRenderbufferStorageMultisample(v, 0, 0x8CAC, w, h);
+            Gl.CreateFramebuffers(1, &v); _fboChoix = v; Gl.NamedFramebufferRenderbuffer(v, 0x8CE0, 0x8D41, _objets2); Gl.NamedFramebufferRenderbuffer(v, 0x8D00, 0x8D41, _profondeur2);
+            (_cl, _ch) = (w, h);
+        }
+        Gl.BindFramebuffer(0x8D40, _fboChoix);
+        Gl.Viewport(-x, -y, l, hauteur); // seul le rectangle demande tombe dans la petite image
+        Gl.Disable(0x0C11); Gl.Disable(0x0BE2); Gl.Disable(0x0B44); Gl.DepthMask(1); Gl.ClearDepth(0);
+        var rien = stackalloc uint[4]; Gl.ClearNamedFramebufferuiv(_fboChoix, 0x1800, 0, rien); Gl.Clear(0x100);
+        Gl.Enable(0x0B71); Gl.DepthFunc(0x0206);
+        foreach (var g in new[] { Genre.Opaque, Genre.Decoupe, Genre.Marque, Genre.Transparent, Genre.Hitbox })
+        {
+            if (g == Genre.Hitbox && !Hitbox) continue;
+            if (g is Genre.Marque or Genre.Hitbox) { Gl.Enable(0x8037); Gl.PolygonOffset(4, 4); }
+            Passer(g, vue, oeil, true, saute);
+            Gl.Disable(0x8037);
+        }
+        var o = new uint[w * h]; float z;
+        Gl.PixelStorei(0x0D05, 1);
+        fixed (uint* p = o) Gl.ReadPixels(0, 0, w, h, 0x8D94, 0x1405, p);
+        Gl.ReadPixels(w / 2, h / 2, 1, 1, 0x1902, 0x1406, &z);
+        Gl.BindFramebuffer(0x8D40, 0);
+        for (var i = 0; i < o.Length; i++) o[i]--; // uint.MaxValue : rien
+        return (o, z);
+    }
+
+    /// <summary>Distance du premier objet rencontre vers le bas, sans compter les objets marques comme choisis. Null si rien.</summary>
+    public float? Sonder(Vector3 depuis)
+    {
+        if (_nbCommandes == 0) return null;
+        var (fov, occlusion) = (Fov, Occlusion);
+        (Fov, Occlusion) = (4, false);
+        try
+        {
+            var vue = VueProjection(0, -MathF.PI / 2 + 1e-4f, 16, 16);
+            Trier(vue, depuis, 4000, 16, 16);
+            var (_, z) = Reconnaitre(7, 7, 3, 3, 16, 16, vue, depuis, true);
+            return z > 0 ? Pres / z : null;
+        }
+        finally { (Fov, Occlusion) = (fov, occlusion); }
+    }
+
+    // ---------------------------------------------------------------- contour de la selection
+
+    private uint _choisis, _masque, _fboMasque; private int _tailleChoisis, _ml, _mh;
+    private (Maillage M, int Debut, int Nombre)[] _silhouettes = [];
+
+    /// <summary>Objets a entourer. Vide : plus de contour.</summary>
+    public void Souligner(IEnumerable<(Modele M, Instance I)> l)
+    {
+        var groupes = l.Select(x => (M: x.M.Niveaux[0] is { Page: >= 0 } a ? a : x.M.Niveaux[1] is { Page: >= 0 } b ? b : x.M.Niveaux[2] is { Page: >= 0 } c ? c : x.M.Niveaux[3] is { Page: >= 0 } d ? d : null, x.I)).Where(x => x.M is not null).GroupBy(x => x.M!).ToList();
+        var tous = new List<Instance>(); var s = new List<(Maillage, int, int)>();
+        foreach (var g in groupes) { var d = tous.Count; tous.AddRange(g.Select(x => x.I)); s.Add((g.Key, d, tous.Count - d)); }
+        _silhouettes = [.. s];
+        if (tous.Count == 0) return;
+        if (_tailleChoisis < tous.Count) { _tailleChoisis = tous.Count * 2; Refaire(ref _choisis, (long) _tailleChoisis * sizeof(Instance)); }
+        fixed (Instance* p = tous.ToArray()) Gl.NamedBufferSubData(_choisis, 0, (nint) tous.Count * sizeof(Instance), p);
+    }
+
+    private void Entourer(Matrix4x4 vue, Vector3 oeil, int l, int h)
+    {
+        if (_silhouettes.Length == 0) return;
+        if (_ml != l || _mh != h)
+        {
+            uint v = _fboMasque; if (v != 0) { Gl.DeleteFramebuffers(1, &v); Gl.JeterTexture(_masque); }
+            _masque = Gl.Texture(0x0DE1); Gl.TextureStorage2D(_masque, 1, 0x8229, l, h);
+            Gl.TextureParameteri(_masque, 0x2801, 0x2601); Gl.TextureParameteri(_masque, 0x2800, 0x2601); Gl.TextureParameteri(_masque, 0x2802, 0x812F); Gl.TextureParameteri(_masque, 0x2803, 0x812F);
+            Gl.CreateFramebuffers(1, &v); _fboMasque = v; Gl.NamedFramebufferTexture(v, 0x8CE0, _masque, 0);
+            (_ml, _mh) = (l, h);
+        }
+        Gl.BindFramebuffer(0x8D40, _fboMasque); Gl.Viewport(0, 0, l, h); Gl.ClearColor(0, 0, 0, 0); Gl.Clear(0x4000); Gl.Disable(0x0B71); Gl.Disable(0x0BE2);
+        Gl.UseProgram(_silhouette); Gl.BindBufferBase(Gl.SSBO, 0, _choisis);
+        Gl.UniformMatrix4fv(U(_silhouette, "vue"), 1, 0, (float*) &vue); V(_silhouette, "oeil", oeil);
+        foreach (var (m, debut, nombre) in _silhouettes)
+        {
+            if (m.Page < 0) continue;
+            Gl.BindVertexArray(_pages[m.Page].Vao); Gl.Uniform1ui(U(_silhouette, "debut"), (uint) debut);
+            Gl.DrawElementsInstancedBaseVertex(4, m.NbIndices, 0x1405, (nint) m.PremierIndice * 4, nombre, m.PremierSommet);
+        }
+        Gl.BindFramebuffer(0x8D40, 0); Gl.Enable(0x0BE2); Gl.BlendFunc(0x0302, 0x0303);
+        Gl.UseProgram(_contour); Gl.BindTextureUnit(0, _masque); Gl.Uniform2f(U(_contour, "pas"), 1f / l, 1f / h);
+        Gl.BindVertexArray(_videVao); Gl.DrawArrays(4, 0, 3); Gl.Disable(0x0BE2);
+    }
+
     /// <summary>Point du decor sous ce point de l'image, par rapport a l'oeil. Null dans le ciel.</summary>
     public Vector3? Viser(int x, int y, float lacet, float tangage)
     {
         if (_l == 0 || x < 0 || y < 0 || x >= _l || y >= _h) return null;
         Gl.BlitNamedFramebuffer(_fbo, _fboSimple, 0, 0, _l, _h, 0, 0, _l, _h, 0x100, 0x2600);
         float z; Gl.BindFramebuffer(0x8CA8, _fboSimple); Gl.ReadPixels(x, y, 1, 1, 0x1902, 0x1406, &z); Gl.BindFramebuffer(0x8D40, 0);
-        if (z <= 0) return null;
+        return z <= 0 ? null : Point(x, y, z, lacet, tangage);
+    }
+
+    /// <summary>Place, par rapport a l'oeil, de ce point de l'image a cette profondeur.</summary>
+    public Vector3 Point(int x, int y, float z, float lacet, float tangage)
+    {
         var (d, t) = (Pres / z, MathF.Tan(Fov * MathF.PI / 360));
         return Vector3.Transform(new Vector3((2 * (x + .5f) / _l - 1) * t * _l / _h * d, (2 * (y + .5f) / _h - 1) * t * d, -d), Matrix4x4.CreateRotationX(tangage) * Matrix4x4.CreateRotationY(lacet));
     }

@@ -500,6 +500,7 @@ function rafraichir(sansGarder) {
 }
 // Tout est garde, meme sans nom : tant que la carte n'en a pas, elle vit dans le brouillon.
 const BROUILLON = 'brouillon', titreDe = (nom) => (nom === BROUILLON ? 'Brouillon' : nom);
+let marque = null; // etat de la carte sur le disque : l'application ouvre les memes
 let aRanger = false, repris = null; // repris : nom du brouillon qui devient un projet
 function aEnregistrer() {
   if (!projet) nommer(BROUILLON);
@@ -510,7 +511,9 @@ const garder = essayer(async () => {
   clearTimeout(aGarder); aGarder = null;
   if (!projet) nommer(BROUILLON);
   const nom = projet, archiver = aRanger, depuis = repris; aRanger = false; repris = null;
-  await api('projet', { format: 3, nom, carte, lieu: dernier, modifs: [...sc.base.values()], scenes: sc.ecrire(), ...(archiver ? { archiver } : {}), ...(depuis ? { depuis } : {}) });
+  const r = await api('projet', { format: 3, nom, ...(marque?.nom === nom ? { marque: marque.m } : {}), carte, lieu: dernier, modifs: [...sc.base.values()], scenes: sc.ecrire(), ...(archiver ? { archiver } : {}), ...(depuis ? { depuis } : {}) });
+  if (r.conflit) { if (projet === nom) { await relire(); avis("Cette carte a changé dans l'application entre-temps : elle est rechargée. Ta version d'ici est dans Fichier > Versions précédentes.", true); } return; }
+  marque = { nom, m: r.marque };
   if (projet === nom && !aGarder) $('etatprojet').textContent = nom === BROUILLON ? 'Brouillon enregistré tout seul' : `${nom} : enregistré`;
 });
 addEventListener('visibilitychange', () => { if (document.hidden && aGarder) garder(); });
@@ -1160,13 +1163,29 @@ function vider() {
   sc.lireProjet({ modifs: [], scenes: [] }); passe.length = futur.length = 0;
 }
 function nommer(n) { projet = n; retenir('atelier-projet', n); $('etatprojet').textContent = titreDe(n); }
+function reprendreCarte(p, nom) {
+  marque = { nom, m: p.marque };
+  for (const e of p.modifs) modifs.set(e.id, e);
+  sc.lireProjet(p);
+  passe.length = futur.length = 0; nommer(nom);
+}
+/** La carte a change dans l'application : on la relit sans bouger la camera. */
+async function relire() {
+  const nom = projet, p = await api('projet?nom=' + encodeURIComponent(nom)); if (projet !== nom) return;
+  clearTimeout(aGarder); aGarder = null; viv.animer(null); vider(); reprendreCarte(p, nom);
+  for (const id of modifs.keys()) synchroniser(id);
+  rafraichir(true); $('etatprojet').textContent = `${titreDe(nom)} : à jour`;
+}
+const surveiller = async () => {
+  if (!projet || aGarder || depart || marque?.nom !== projet || document.hidden) return;
+  try { const nom = projet, r = await api('marque?nom=' + encodeURIComponent(nom)); if (r.marque && projet === nom && !aGarder && marque?.m && r.marque !== marque.m) { await relire(); avis("Changements faits dans l'application : repris."); } } catch { /* la prochaine fois */ }
+};
+addEventListener('focus', surveiller); setInterval(surveiller, 3000);
 const ouvrir = essayer(async (nom) => {
   const p = await api('projet?nom=' + encodeURIComponent(nom));
   if (aGarder && projet !== nom) await garder(); clearTimeout(aGarder); aGarder = null; repris = null; aRanger = false;
   viv.animer(null); vider();
-  for (const e of p.modifs) modifs.set(e.id, e);
-  sc.lireProjet(p);
-  passe.length = futur.length = 0; nommer(nom);
+  reprendreCarte(p, nom);
   if (p.lieu) await aller(p.lieu.x, p.lieu.y, p.carte); else for (const id of modifs.keys()) synchroniser(id);
   rafraichir(true); $('etatprojet').textContent = `${titreDe(nom)} : ouvert`;
 });

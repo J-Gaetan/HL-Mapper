@@ -203,6 +203,10 @@ public static unsafe class Gl
     public static void MemoryBarrier(uint b) => _MemoryBarrier(b);
     private static delegate* unmanaged<uint, int, int, void> _DrawArrays;
     public static void DrawArrays(uint m, int f, int n) => _DrawArrays(m, f, n);
+    private static delegate* unmanaged<uint, int, uint, nint, int, int, void> _DrawElementsInstancedBaseVertex;
+    public static void DrawElementsInstancedBaseVertex(uint m, int n, uint t, nint o, int c, int b) => _DrawElementsInstancedBaseVertex(m, n, t, o, c, b);
+    private static delegate* unmanaged<uint, uint, int, uint*, void> _ClearNamedFramebufferuiv;
+    public static void ClearNamedFramebufferuiv(uint f, uint b, int i, uint* v) => _ClearNamedFramebufferuiv(f, b, i, v);
     private static delegate* unmanaged<uint, int, uint, nint, int, void> _DrawElementsBaseVertex;
     public static void DrawElementsBaseVertex(uint m, int n, uint t, nint o, int b) => _DrawElementsBaseVertex(m, n, t, o, b);
     private static delegate* unmanaged<uint, uint, nint, int, int, void> _MultiDrawElementsIndirect;
@@ -342,6 +346,8 @@ public static unsafe class Gl
         _DispatchCompute = (delegate* unmanaged<uint, uint, uint, void>) P("glDispatchCompute");
         _MemoryBarrier = (delegate* unmanaged<uint, void>) P("glMemoryBarrier");
         _DrawArrays = (delegate* unmanaged<uint, int, int, void>) P("glDrawArrays");
+        _DrawElementsInstancedBaseVertex = (delegate* unmanaged<uint, int, uint, nint, int, int, void>) P("glDrawElementsInstancedBaseVertex");
+        _ClearNamedFramebufferuiv = (delegate* unmanaged<uint, uint, int, uint*, void>) P("glClearNamedFramebufferuiv");
         _DrawElementsBaseVertex = (delegate* unmanaged<uint, int, uint, nint, int, void>) P("glDrawElementsBaseVertex");
         _MultiDrawElementsIndirect = (delegate* unmanaged<uint, uint, nint, int, int, void>) P("glMultiDrawElementsIndirect");
         _MultiDrawElementsIndirectCount = (delegate* unmanaged<uint, uint, nint, nint, int, int, void>) P("glMultiDrawElementsIndirectCount");

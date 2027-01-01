@@ -30,6 +30,17 @@ public sealed class Chargeur : IDisposable
         public int X0, Y0, X1, Y1;
         public volatile Etat Etat;
         public Lot[] Lots = [];
+        // Ou est dessine chaque objet du niveau. Fait a la premiere modification.
+        private Lot[]? _vus; private Dictionary<string, List<(Lot L, int I)>> _ou = [];
+        public List<(Lot L, int I)> Ou(string cle)
+        {
+            if (!ReferenceEquals(_vus, Lots))
+            {
+                (_vus, _ou) = (Lots, new(StringComparer.Ordinal));
+                foreach (var l in _vus) for (var i = 0; i < l.Noms.Length; i++) { if (!_ou.TryGetValue(l.Noms[i].Cle, out var v)) _ou[l.Noms[i].Cle] = v = []; v.Add((l, i)); }
+            }
+            return _ou.GetValueOrDefault(cle) ?? [];
+        }
     }
 
     /// <summary>Les objets d'un niveau tombes dans une meme case de 50 m : l'unite qu'on pose et qu'on retire.</summary>
@@ -38,6 +49,8 @@ public sealed class Chargeur : IDisposable
         public (Modele M, string Habits, int Famille, bool Bloque, float Rayon)[] Cles = [];
         public int[] De = []; // pour chaque objet, sa cle
         public Instance[] Objets = [];
+        public (string Cle, int Morceau)[] Noms = []; // pour chaque objet : qui il est dans le jeu. Morceau : -1 l'objet lui-meme, -2 un mur invisible
+        public string Niveau = "";
         public int X, Y, Numero, Debut;
         public Vector3 Milieu; public float Rayon;
         public bool Loin;
@@ -172,6 +185,15 @@ public sealed class Chargeur : IDisposable
             }
         }
         if (_carresLus) Carres(oeil, Toucher);
+        foreach (var (m, ou, r, bloque) in Edites)
+        {
+            var d = MathF.Max(0, (ou - oeil).Length() - r);
+            if (m.VuA != tour) { m.VuA = tour; m.Distance = float.MaxValue; m.Voulu = 2; m.HitboxVue = false; touches.Add(m); }
+            m.Distance = MathF.Min(m.Distance, d);
+            var px = r * echelle / MathF.Max(d, 1);
+            m.Voulu = Math.Min(m.Voulu, px > 140 ? 0 : px > 45 ? 1 : 2);
+            if (bloque) m.HitboxVue = true;
+        }
 
         var nbNiveaux = aFaire.Count;
         // Modeles : d'abord une version, meme legere, de tout ; ensuite la finesse voulue.
@@ -266,7 +288,7 @@ public sealed class Chargeur : IDisposable
         // Poser ou retirer un lot refait le rangement : on les groupe.
         var presse = Environment.TickCount64 - _dernierRang > (_moteur.ObjetsPoses < 20000 ? 120 : 350);
         if (!presse) return;
-        while (chrono.Elapsed.TotalMilliseconds < ms * 2 && _aRetirer.TryDequeue(out var l)) { if (l.Pose) { _moteur.Enlever(l.Numero, l.Debut, l.Objets); l.Pose = false; _change = true; } l.EnRoute = false; }
+        while (chrono.Elapsed.TotalMilliseconds < ms * 2 && _aRetirer.TryDequeue(out var l)) { if (l.Pose) { _moteur.Enlever(l.Numero, l.Debut, l.Objets); l.Pose = false; _change = true; _ordre = null; } l.EnRoute = false; }
         while (chrono.Elapsed.TotalMilliseconds < ms * 2 && _aPoser.TryDequeue(out var l)) { Poser(l); _change = true; }
         if (_nouvelleCouverture is { } c) { _nouvelleCouverture = null; _moteur.Couvrir(c); }
         _maintenant = Environment.TickCount64;
@@ -295,6 +317,8 @@ public sealed class Chargeur : IDisposable
             l.Debut = _moteur.Ajouter(l.Objets);
             l.Pose = true;
             if (!l.Loin) _moteur.Montrer(l.Numero, true, false);
+            if (!l.Loin && _caches.TryGetValue(l.Niveau, out var caches)) for (var i = 0; i < l.Noms.Length; i++) if (caches.Contains(l.Noms[i].Cle)) _moteur.Cacher(l.Debut + i, 0, true);
+            _ordre = null;
         }
         l.EnRoute = false;
     }
@@ -452,19 +476,19 @@ public sealed class Chargeur : IDisposable
 
     private sealed class EnCours // objets ranges par modele
     {
-        public readonly Dictionary<(Modele, string, int, bool), int> Cles = []; public readonly List<float> Rayons = []; public readonly List<int> De = []; public readonly List<Instance> L = []; public Vector3 Bas = new(float.MaxValue), Haut = new(float.MinValue); }
+        public readonly Dictionary<(Modele, string, int, bool), int> Cles = []; public readonly List<float> Rayons = []; public readonly List<int> De = []; public readonly List<Instance> L = []; public readonly List<(string, int)> Noms = []; public Vector3 Bas = new(float.MaxValue), Haut = new(float.MinValue); }
 
-    private static void Mettre(EnCours e, Modele m, string habits, int famille, bool bloque, Instance i, float rayon)
+    private static void Mettre(EnCours e, Modele m, string habits, int famille, bool bloque, Instance i, float rayon, string nom = "", int morceau = -1)
     {
         var cle = (m, habits, famille, bloque);
         if (!e.Cles.TryGetValue(cle, out var k)) { e.Cles[cle] = k = e.Cles.Count; e.Rayons.Add(0); }
         e.Rayons[k] = MathF.Max(e.Rayons[k], rayon);
-        e.De.Add(k); e.L.Add(i);
+        e.De.Add(k); e.L.Add(i); e.Noms.Add((nom, morceau));
         e.Bas = Vector3.Min(e.Bas, i.P); e.Haut = Vector3.Max(e.Haut, i.P);
     }
     private static Lot Finir(EnCours e, int x, int y, bool loin) => new()
     {
-        X = x, Y = y, Loin = loin, Objets = [.. e.L], De = [.. e.De], Cles = [.. e.Cles.OrderBy(c => c.Value).Select(c => (c.Key.Item1, c.Key.Item2, c.Key.Item3, c.Key.Item4, e.Rayons[c.Value]))],
+        X = x, Y = y, Loin = loin, Objets = [.. e.L], Noms = loin ? [] : [.. e.Noms], De = [.. e.De], Cles = [.. e.Cles.OrderBy(c => c.Value).Select(c => (c.Key.Item1, c.Key.Item2, c.Key.Item3, c.Key.Item4, e.Rayons[c.Value]))],
         Milieu = (e.Bas + e.Haut) / 2, Rayon = (e.Haut - e.Bas).Length() / 2,
     };
 
@@ -481,15 +505,18 @@ public sealed class Chargeur : IDisposable
             var pose = _rep.Placer(n.Fiche.Chemin).Pose;
             var cases = new Dictionary<(int, int), EnCours>();
             EnCours En(float x, float y) { var k = ((int) MathF.Floor(x / 5000), (int) MathF.Floor(y / 5000)); if (!cases.TryGetValue(k, out var e)) cases[k] = e = new EnCours(); return e; }
-            foreach (var p in c.Objets.Concat(c.Morceaux))
+            var rangs = new Dictionary<string, int>(StringComparer.Ordinal); // meme numerotation que l'editeur : les morceaux d'un objet, dans l'ordre
+            foreach (var (p, morceau) in c.Objets.Select(p => (p, false)).Concat(c.Morceaux.Select(p => (p, true))))
             {
                 if (p.CheminMesh == "") continue;
+                var rang = -1;
+                if (morceau) { rang = rangs.GetValueOrDefault(p.Parent); rangs[p.Parent] = rang + 1; }
                 var t = Niveau.Fois(p.Monde, pose);
                 var (mx, my, r) = (t.Translation.X, t.Translation.Y, 1f);
                 if (_jeu.Emprise(p.CheminMesh) is { } e) { var (m, d) = e.Dans(t); (mx, my, r) = (m.X, m.Y, MathF.Max(d.X, MathF.Max(d.Y, d.Z)) / 100); }
                 var famille = Famille(Zone.Nature(p));
                 if (famille == Invisible && !p.Bloque) continue;
-                Mettre(En(mx, my), Modele(p.CheminMesh), p.Habits, famille, p.Bloque, Placer(t), r);
+                Mettre(En(mx, my), Modele(p.CheminMesh), p.Habits, famille, p.Bloque, Placer(t), r, morceau ? p.Parent : p.Cle, rang);
             }
             foreach (var s in c.Terrains)
             {
@@ -512,9 +539,10 @@ public sealed class Chargeur : IDisposable
                 if (f[0] == 1) { m = Volume("~boite"); i.P += Vector3.Transform(new Vector3(f[1], f[3], f[2]) / 100 * i.E, i.Q); i.E *= new Vector3(f[4], f[6], f[5]) / 100; taille = MathF.Max(f[4], MathF.Max(f[5], f[6])) / 100; }
                 else if (f[0] == 2) { m = Volume("~boule"); i.E *= f[1] / 100; taille = f[1] / 100; }
                 else { m = Volume(FormattableString.Invariant($"~capsule {f[1] / 100:0.###} {f[2] / 100:0.###}")); taille = f[2] / 100; }
-                Mettre(En(t.Translation.X, t.Translation.Y), m, "", Invisible, true, i, taille);
+                Mettre(En(t.Translation.X, t.Translation.Y), m, "", Invisible, true, i, taille, r.Cle, -2);
             }
             n.Lots = [.. cases.Select(k => Finir(k.Value, k.Key.Item1, k.Key.Item2, false))];
+            foreach (var l in n.Lots) l.Niveau = n.Fiche.Chemin;
             n.Etat = Etat.La;
         }
         catch (Exception e) { n.Etat = Etat.Rate; Serilog.Log.Warning(e, "Niveau illisible : {Chemin}", n.Fiche.Chemin); }
@@ -525,6 +553,57 @@ public sealed class Chargeur : IDisposable
         .Concat(_suivies.Values.Where(s => s.Couleur?.Etat == Etat.Rate || s.Opacite?.Etat == Etat.Rate || s.M.Jeu is null).Select(s => $"matiere\t{s.Chemin}\t{s.M.Genre}\t{s.Couleur?.Chemin} {s.Couleur?.Etat}\t{s.Opacite?.Chemin} {s.Opacite?.Etat}\t{s.M.Jeu?.Canal} {s.M.Jeu?.Opacite}"))
         .Concat(_carres.Select(k => $"carre\t{k.Nom}\tmontre {k.Montre}\t{string.Join(" | ", new[] { k.Leger, k.Parure, k.Autre, k.Fin }.Select(l => l is null ? "-" : $"{l.Objets.Length} objets, {l.Cles.Count(c => c.M.Rate)} rates sur {l.Cles.Length}, pose {l.Pose}"))}"))
         .Concat(_carres.Where(k => k.Uni && k.Fin is not null).SelectMany(k => k.Fin!.Cles.Select((c, n) => $"ici\t{k.Nom}\t{c.M.Chemin[(c.M.Chemin.LastIndexOf('/') + 1)..]}\t{c.Rayon}\t{c.M.Boule}\tx{k.Fin.De.Count(d => d == n)} {k.Fin.Objets[k.Fin.De.ToList().IndexOf(n)].P} {k.Fin.Objets[k.Fin.De.ToList().IndexOf(n)].E}\t{string.Join(",", c.M.Niveaux.Select(v => v is null ? "-" : $"p{v.Page}:{v.NbIndices / 3}"))}\t{(c.M.Niveaux.FirstOrDefault(v => v is not null) is { } v2 ? string.Join(" ", v2.Parties.Select(p => $"{p.Matiere[(p.Matiere.LastIndexOf('.') + 1)..]}={Trouver(p.Matiere, true).M.Genre}/{Trouver(p.Matiere, true).Etat}")) : "")}\t{c.Habits}"))));
+
+    // ---------------------------------------------------------------- identite des objets, pour les modifier
+
+    /// <summary>Objets modifies ou ajoutes, a garder charges. Remplace en entier par la fenetre.</summary>
+    public volatile (Modele M, Vector3 P, float Rayon, bool Bloque)[] Edites = [];
+    private readonly Dictionary<string, HashSet<string>> _caches = new(StringComparer.OrdinalIgnoreCase); // niveau -> objets du jeu qu'on ne dessine plus a leur place
+    private Lot[]? _ordre; private readonly Dictionary<string, NiveauVif> _parChemin = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>L'objet du jeu dessine a cette place du grand tampon. Null : un objet modifie, du sol, ou rien.</summary>
+    public (string Cle, int Morceau, string Niveau)? Qui(uint place)
+    {
+        _ordre ??= [.. _niveaux.Where(n => n.Etat == Etat.La).SelectMany(n => n.Lots).Where(l => l.Pose).OrderBy(l => l.Debut)];
+        var (a, b) = (0, _ordre.Length);
+        while (a < b) { var m = (a + b) / 2; if (_ordre[m].Debut <= place) a = m + 1; else b = m; }
+        if (a == 0 || place >= _ordre[a - 1].Debut + _ordre[a - 1].Objets.Length) return null;
+        var l = _ordre[a - 1]; var nom = l.Noms[place - l.Debut];
+        return nom.Cle == "" ? null : (nom.Cle, nom.Morceau, l.Niveau);
+    }
+
+    /// <summary>Retire un objet du jeu de sa place d'origine, ou l'y remet.</summary>
+    public void Cacher(string cle, string niveau, bool cache)
+    {
+        if (!_caches.TryGetValue(niveau, out var s)) _caches[niveau] = s = new(StringComparer.Ordinal);
+        if (!(cache ? s.Add(cle) : s.Remove(cle))) return;
+        if (_parChemin.Count == 0) foreach (var n in _niveaux) _parChemin[n.Fiche.Chemin] = n;
+        if (_parChemin.TryGetValue(niveau, out var v)) foreach (var (l, i) in v.Ou(cle)) if (l.Pose) _moteur.Cacher(l.Debut + i, l.Objets[i].Groupe, cache);
+    }
+
+    /// <summary>Place dans la scene d'un objet decrit comme dans les projets : X, Y, Z, rotation, taille.</summary>
+    public static Instance Instancier(double[] t) => new()
+    {
+        P = new((float) (t[0] / 100), (float) (t[2] / 100), (float) (t[1] / 100)), Q = new((float) t[3], (float) t[5], (float) t[4], (float) -t[6]), E = new((float) t[7], (float) t[9], (float) t[8]),
+    };
+
+    public Modele Charger(string chemin) => Modele(chemin);
+    public static int FamilleDe(string nature) => Famille(nature);
+    public Groupe Grouper(string modele, string habits, int famille, bool bloque)
+    {
+        var cle = (Modele(modele), habits, famille, false, bloque);
+        if (!_groupes.TryGetValue(cle, out var g)) _groupes[cle] = g = _moteur.NouveauGroupe(cle.Item1, habits, famille, false, bloque);
+        return g;
+    }
+    /// <summary>Volume d'un modele, en metres, dans les axes de la scene.</summary>
+    public (Vector3 Centre, Vector3 Demi)? Volume(string modele, Instance i)
+    {
+        if (_jeu.Emprise(modele) is not { } e) return null;
+        var (c, d) = (new Vector3(e.Centre.X, e.Centre.Z, e.Centre.Y) / 100, new Vector3(e.Demi.X, e.Demi.Z, e.Demi.Y) / 100);
+        var m = Matrix4x4.CreateScale(i.E) * Matrix4x4.CreateFromQuaternion(i.Q);
+        static Vector3 A(float x, float y, float z) => Vector3.Abs(new(x, y, z));
+        return (Vector3.Transform(c, m) + i.P, A(m.M11, m.M12, m.M13) * d.X + A(m.M21, m.M22, m.M23) * d.Y + A(m.M31, m.M32, m.M33) * d.Z);
+    }
 
     /// <summary>Ou poser la camera pour voir un endroit : au-dessus du decor, ou a hauteur d'homme a l'interieur.</summary>
     public (Vector3 P, float Lacet, float Tangage) Arriver(float x, float y, string? chemin, bool dedans)

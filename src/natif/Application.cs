@@ -22,10 +22,13 @@ public sealed class Preferences
     public float Vitesse { get; set; } = 25;
     public float Finesse { get; set; } = 1;
     public bool Occlusion { get; set; } = true;
+    public bool Local { get; set; }
+    public int Pas { get; set; } = 2;
+    public string Projet { get; set; } = "";
 }
 
 /// <summary>L'Atelier en application Windows : sa propre fenetre, son propre moteur de dessin, sans navigateur.</summary>
-public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
+public sealed unsafe partial class Application(Reglages r, Func<Jeu> ouvrir)
 {
     private sealed record Endroit(string Nom, string Famille, string Chemin, float X, float Y, int N, bool Dedans);
 
@@ -49,7 +52,7 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
     // Panneaux
     private bool _panneauxVisibles = true, _aide;
     private string _recherche = ""; private int _memoire;
-    private double _dernierClic; private double _messageFin; private string _message = "";
+    private bool _allerLa; private double _messageFin; private string _message = "";
     private readonly Queue<float> _images = new(); private double _msProcesseur, _msAvancer; private double _dernierCompte;
     private Mesure? _mesure; private string _resultat = "";
     private sealed class Mesure { public double Debut, Tour; public bool Attend = true; public readonly List<float> Images = []; public readonly List<double> Gpu = []; public Vector3 P; public float L, T; public bool Synchro; }
@@ -66,6 +69,9 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
         if (options.ContainsKey("sans-occlusion")) _p.Occlusion = false;
         if (options.TryGetValue("lissage", out v)) _p.Lissage = int.Parse(v);
         var lieu = options.GetValueOrDefault("lieu");
+        _sansProjet = photo is not null;
+        if (options.TryGetValue("projet", out v)) (_p.Projet, _sansProjet) = (v, false);
+        if (options.TryGetValue("script", out v)) _script = new(File.ReadAllLines(v).Select(x => x.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(x => x.Length > 0 && x[0][0] != '#'));
         (_oeil, _lacet, _tangage, _vitesse) = (new(_p.Vue[0], _p.Vue[1], _p.Vue[2]), _p.Vue[3], _p.Vue[4], _p.Vitesse);
 
         int[] taille = [1600, 900];
@@ -88,7 +94,7 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
         while (Glfw.glfwWindowShouldClose(_f) == 0)
         {
             // Derriere une autre fenetre (le jeu, par exemple), on laisse la carte graphique tranquille.
-            var devant = photo is not null || _mesure is not null || Glfw.glfwGetWindowAttrib(_f, 0x20001) != 0;
+            var devant = photo is not null || _script is not null || _mesure is not null || Glfw.glfwGetWindowAttrib(_f, 0x20001) != 0;
             if (devant) Glfw.glfwPollEvents(); else Glfw.glfwWaitEventsTimeout(.1);
             var t = montre.Elapsed.TotalSeconds; var dt = (float) Math.Min(.1, t - avant);
             if (_images.Count > 120) _images.Dequeue();
@@ -99,21 +105,23 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
             var debut = montre.Elapsed.TotalMilliseconds;
 
             if (_rep is { } rep && _chargeur is null && _jeu is { } jeu) _chargeur = new Chargeur(jeu, rep, _moteur) { Rayon = _p.Rayon, TailleTextures = _p.Textures, Hitbox = _moteur.Hitbox, Oeil = _oeil, BudgetGeometrie = Math.Max(1500L, _memoire * 25L / 100) << 20, BudgetTextures = Math.Max(1500L, _memoire * 45L / 100) << 20 };
+            if (_chargeur is not null && _atelier is null) OuvrirAtelier();
             if (lieu is not null && _chargeur is not null && _endroits.FirstOrDefault(e => e.Nom.Equals(lieu, StringComparison.OrdinalIgnoreCase)) is { } but) { lieu = null; (_oeil, _lacet, _tangage) = _chargeur.Arriver(but.X, but.Y, but.Chemin, but.Dedans); }
             Bouger(dt, t);
             if (_chargeur is { } c)
             {
                 (c.Oeil, c.Rayon, c.Hitbox, c.Echelle) = (_oeil, _p.Rayon, _moteur.Hitbox, h / 2f / MathF.Tan(_moteur.Fov * MathF.PI / 360) * _moteur.Finesse);
                 var t0 = montre.Elapsed.TotalMilliseconds;
-                c.Avancer(photo is not null ? 50 : !devant ? 40 : _regarde || _vol is not null || _mesure is { Attend: false } ? 3 : 8);
+                c.Avancer(photo is not null || _script is not null ? 50 : !devant ? 40 : _regarde || _vol is not null || _mesure is { Attend: false } ? 3 : 8);
                 _msAvancer = Math.Max(_msAvancer, montre.Elapsed.TotalMilliseconds - t0);
             }
             if (_chargeur is not null) _moteur.Dessiner(l, h, _oeil, _lacet, _tangage);
             else { Gl.BindFramebuffer(0x8D40, 0); Gl.Viewport(0, 0, l, h); Gl.ClearColor(.066f, .075f, .082f, 1); Gl.Clear(0x4000); }
 
-            _panneaux.Commencer(t);
+            _panneaux.Commencer(t, _script is null ? null : _sourisScript);
             Interface(t);
             _panneaux.Dessiner();
+            Jouer(l, h, t);
             _msProcesseur = _msProcesseur * .9 + (montre.Elapsed.TotalMilliseconds - debut) * .1;
             SuivreMesure(t);
 
@@ -134,7 +142,8 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
             }
             Glfw.glfwSwapBuffers(_f);
         }
-        if (photo is null) Retenir();
+        if (_atelier is { AGarder: true } a) { if (a.EnGeste) a.FinirGeste(true); Essayer(() => a.Garder(_oeil)); }
+        if (photo is null) { if (_atelier is not null && !_sansProjet) _p.Projet = _atelier.Nom ?? ""; Retenir(); }
         _chargeur?.Dispose();
         Glfw.glfwDestroyWindow(_f);
         Glfw.glfwTerminate();
@@ -230,19 +239,23 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
 
     private void Molette(double y)
     {
+        if (_atelier?.Fantome is not null && !_regarde) { _atelier.Tourner((float) y * (_poignees.Aimant ? Poignees.TousLesPas[_poignees.Pas].Degres : 15)); return; }
         if (_regarde) { _vitesse = Math.Clamp(_vitesse * MathF.Exp((float) y * .15f), 1, 1500); return; }
         _vol = null;
         _oeil += Avant * (float) y * Math.Max(1, _vitesse * .12f);
     }
 
-    private void Touche(int k)
+    private void Touche(int k, char lettre, bool ctrl, bool maj)
     {
+        if (_regarde) return; // Z Q S D servent a voler
+        if (Raccourci(k, lettre, ctrl, maj) || ctrl) return;
         switch (k)
         {
-            case 72: _panneauxVisibles = !_panneauxVisibles; break; // H
+            case 291: _panneauxVisibles = !_panneauxVisibles; break; // F2
             case 290: _aide = !_aide; break; // F1
-            case 79: Voler(_oeil with { Y = _oeil.Y + 250 }, 0, -1.55f); break; // O : vue de dessus
+            case 79 when lettre == 'O': Voler(_oeil with { Y = _oeil.Y + 250 }, 0, -1.55f); break; // O : vue de dessus
             case 256: _vol = null; _mesure = Arreter(_mesure); break;
+            case 72: _moteur.Hitbox = !_moteur.Hitbox; _moteur.ARanger = true; break; // H, comme dans l'editeur
         }
     }
 
@@ -291,9 +304,9 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
         if (d.LengthSquared() > 0) { _vol = null; _oeil += Vector3.Normalize(d) * _vitesse * (K(340) + K(344) > 0 ? 4 : 1) * dt; }
         _oeil = Vector3.Clamp(_oeil, new(-25000, -3000, -25000), new(25000, 12000, 25000));
 
-        if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) && !io.WantCaptureMouse && t - _dernierClic > .3)
+        if (_allerLa)
         {
-            _dernierClic = t;
+            _allerLa = false;
             int l, h, fl, fh; Glfw.glfwGetWindowSize(_f, &l, &h); Glfw.glfwGetFramebufferSize(_f, &fl, &fh);
             if (_chargeur is not null && _moteur.Viser((int) (x * fl / l), fh - 1 - (int) (y * fh / h), _lacet, _tangage) is { } p) { var e = p.Length(); if (e > 3) Voler(_oeil + p * (1 - MathF.Min(25, e * .5f) / e), _lacet, _tangage); }
         }
@@ -351,16 +364,18 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
     {
         var io = ImGui.GetIO(); var (w, h) = (io.DisplaySize.X, io.DisplaySize.Y);
         if (_chargeur is null) { Accueil(w, h); return; }
-        if (_panneauxVisibles) { Lieux(h); Affichage(w, h); }
+        Edition(w, h, t);
+        if (_panneauxVisibles) { Gauche(h); PanneauDroit(w, h); Outils(w); }
         Barre(w, h, t);
         if (_aide) Aide(w, h);
         if (_mesure is { } m) Bandeau(w, m.Attend ? $"Mesure : chargement du décor…  ({_chargeur.Attente})" : "Mesure en cours : un tour complet, sans toucher à rien");
+        else if (_atelier?.Fantome is not null) Bandeau(w, "Clic : poser     Molette : tourner     Maj + clic : en poser plusieurs     Échap : abandonner");
         else if (_message != "" && Glfw.glfwGetTime() < _messageFin) Bandeau(w, _message);
     }
 
-    private static void Bandeau(float w, string texte)
+    private void Bandeau(float w, string texte)
     {
-        ImGui.SetNextWindowPos(new(w / 2, 24), ImGuiCond.Always, new(.5f, 0));
+        ImGui.SetNextWindowPos(new(w / 2, ImGui.GetIO().DisplaySize.Y - E(50)), ImGuiCond.Always, new(.5f, 1));
         ImGui.Begin("##bandeau", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoFocusOnAppearing);
         ImGui.TextUnformatted(texte);
         ImGui.End();
@@ -386,11 +401,8 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
         ImGui.End();
     }
 
-    private void Lieux(float h)
+    private void Lieux()
     {
-        ImGui.SetNextWindowPos(new(E(10), E(10)), ImGuiCond.Always);
-        ImGui.SetNextWindowSize(new(E(290), h - E(60)), ImGuiCond.Always);
-        ImGui.Begin("Lieux", ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoCollapse);
         ImGui.SetNextItemWidth(-1);
         var entree = ImGui.InputTextWithHint("##recherche", "Chercher un lieu, ou X Y", ref _recherche, 100, ImGuiInputTextFlags.EnterReturnsTrue);
         var nombres = Regex.Matches(_recherche, @"-?\d+(\.\d+)?");
@@ -420,16 +432,11 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
             }
         }
         ImGui.EndChild();
-        ImGui.End();
     }
 
-    private void Affichage(float w, float h)
+    private void Affichage()
     {
         var c = _chargeur!; var m = _moteur;
-        ImGui.SetNextWindowPos(new(w - E(290), E(10)), ImGuiCond.Always);
-        ImGui.SetNextWindowSize(new(E(280), 0), ImGuiCond.Always);
-        ImGui.SetNextWindowSizeConstraints(new(0, 0), new(float.MaxValue, h - E(60)));
-        ImGui.Begin("Affichage", ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoCollapse);
         void Titre(string t) { ImGui.Spacing(); ImGui.TextColored(Doux, t); }
         bool Case(string nom, ref bool v) => ImGui.Checkbox(nom, ref v);
 
@@ -472,7 +479,6 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
             ImGui.PushTextWrapPos(0); ImGui.TextUnformatted(_resultat); ImGui.PopTextWrapPos();
             if (ImGui.SmallButton("Copier")) ImGui.SetClipboardText("Atelier de carte, application : " + _resultat);
         }
-        ImGui.End();
     }
 
     private void Barre(float w, float h, double t)
@@ -514,7 +520,9 @@ public sealed unsafe class Application(Reglages r, Func<Jeu> ouvrir)
     {
         ImGui.SetNextWindowPos(new(w / 2, h / 2), ImGuiCond.Appearing, new(.5f, .5f));
         ImGui.Begin("Touches", ref _aide, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse);
-        foreach (var (a, b) in new[] { ("Clic droit maintenu", "regarder autour"), ("Z Q S D ou flèches", "se déplacer"), ("A / E", "descendre / monter"), ("Maj", "quatre fois plus vite"), ("Molette", "avancer ; avec le clic droit : vitesse"), ("Double-clic au loin", "aller à cet endroit"), ("O", "vue de dessus"), ("H", "cacher les panneaux"), ("F1", "cette aide") })
+        foreach (var (a, b) in new[] { ("Clic droit maintenu", "regarder autour"), ("Z Q S D ou flèches", "se déplacer"), ("A / E", "descendre / monter"), ("Maj", "quatre fois plus vite"), ("Molette", "avancer ; avec le clic droit : vitesse"), ("Double-clic au loin", "aller à cet endroit"), ("O", "vue de dessus"), ("", ""),
+            ("Clic", "choisir un objet"), ("Maj + clic", "ajouter à la sélection, ou enlever"), ("Clic gauche glissé", "choisir dans un cadre"), ("Double-clic", "prendre le lieu entier"), ("V, 1, 2, 3", "choisir, déplacer, tourner, agrandir"), ("L", "poignées en global ou en local"), ("M", "aimant"), ("Maj + glisser une flèche", "déplacer une copie"),
+            ("G", "poser au sol"), ("F", "centrer la vue sur la sélection"), ("Suppr", "masquer ou supprimer"), ("Ctrl + D", "dupliquer"), ("Ctrl + C, X, V", "copier, couper, coller"), ("Ctrl + Z, Y", "annuler, rétablir"), ("Échap", "ne rien choisir, ou abandonner"), ("", ""), ("H", "hitbox"), ("F2", "cacher les panneaux"), ("F1", "cette aide") })
         { ImGui.TextColored(Vif, a); ImGui.SameLine(E(190)); ImGui.TextUnformatted(b); }
         ImGui.End();
     }

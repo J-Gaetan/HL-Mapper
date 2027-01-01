@@ -73,7 +73,7 @@ public sealed unsafe class Panneaux
         C(ImGuiCol.Border, trait); C(ImGuiCol.FrameBg, champ); C(ImGuiCol.FrameBgHovered, leve); C(ImGuiCol.FrameBgActive, leve);
         C(ImGuiCol.TitleBg, carte); C(ImGuiCol.TitleBgActive, carte); C(ImGuiCol.TitleBgCollapsed, carte); C(ImGuiCol.ScrollbarBg, champ, 0); C(ImGuiCol.ScrollbarGrab, trait); C(ImGuiCol.ScrollbarGrabHovered, 0x4a525a); C(ImGuiCol.ScrollbarGrabActive, 0x4a525a);
         C(ImGuiCol.CheckMark, vif); C(ImGuiCol.SliderGrab, vif); C(ImGuiCol.SliderGrabActive, 0xf0b060); C(ImGuiCol.Button, leve); C(ImGuiCol.ButtonHovered, 0x343b42); C(ImGuiCol.ButtonActive, vif2);
-        C(ImGuiCol.Header, vif2); C(ImGuiCol.HeaderHovered, leve); C(ImGuiCol.HeaderActive, vif2); C(ImGuiCol.Separator, trait); C(ImGuiCol.PlotHistogram, vif); C(ImGuiCol.NavCursor, vif); C(ImGuiCol.TextSelectedBg, vif, .35f);
+        C(ImGuiCol.Header, vif2); C(ImGuiCol.HeaderHovered, leve); C(ImGuiCol.HeaderActive, vif2); C(ImGuiCol.Separator, trait); C(ImGuiCol.PlotHistogram, vif); C(ImGuiCol.NavCursor, vif); C(ImGuiCol.Tab, papier, 0); C(ImGuiCol.TabHovered, leve); C(ImGuiCol.TabSelected, vif2); C(ImGuiCol.TabSelectedOverline, vif); C(ImGuiCol.TabDimmed, papier, 0); C(ImGuiCol.TabDimmedSelected, vif2); C(ImGuiCol.TabDimmedSelectedOverline, vif); C(ImGuiCol.TextSelectedBg, vif, .35f);
     }
 
     private static ImGuiIOPtr Io => ImGui.GetIO();
@@ -83,7 +83,8 @@ public sealed unsafe class Panneaux
         Io.AddKeyEvent(ImGuiKey.ModCtrl, K(341) || K(345)); Io.AddKeyEvent(ImGuiKey.ModShift, K(340) || K(344)); Io.AddKeyEvent(ImGuiKey.ModAlt, K(342) || K(346));
     }
     public static event Action<double>? SurMolette;
-    public static event Action<int>? SurTouche;
+    /// <summary>Touche du clavier : sa place, la lettre ecrite dessus, Ctrl, Maj.</summary>
+    public static event Action<int, char, bool, bool>? SurTouche;
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static void Molette(nint f, double x, double y) { if (_seul.SourisPrise || !Io.WantCaptureMouse) SurMolette?.Invoke(y); else Io.AddMouseWheelEvent((float) x, (float) y); }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static void Lettre(nint f, uint c) { if (!_seul.SourisPrise) Io.AddInputCharacter(c); }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static void Bouton(nint f, int b, int a, int m) { Modifs(f); if (b is >= 0 and < 5) Io.AddMouseButtonEvent(b, a == 1); }
@@ -93,9 +94,10 @@ public sealed unsafe class Panneaux
         if (a == 2) return;
         Modifs(f);
         // Sur un clavier francais, la touche marquee A n'est pas a la place du A americain : on suit ce qui est ecrit dessus.
-        if (k is >= 65 and <= 90 && Marshal.PtrToStringUTF8(Glfw.glfwGetKeyName(k, scan)) is { Length: 1 } n && char.ToUpperInvariant(n[0]) is >= 'A' and <= 'Z' and var l) Io.AddKeyEvent(ImGuiKey.A + (l - 'A'), a == 1);
+        var lettre = k is >= 48 and <= 57 ? (char) k : ' ';
+        if (k is >= 39 and <= 96 and not (>= 48 and <= 57) && Marshal.PtrToStringUTF8(Glfw.glfwGetKeyName(k, scan)) is { Length: 1 } n && char.ToUpperInvariant(n[0]) is >= 'A' and <= 'Z' and var l) { lettre = l; Io.AddKeyEvent(ImGuiKey.A + (l - 'A'), a == 1); }
         else if (Code(k) is var c && c != ImGuiKey.None) Io.AddKeyEvent(c, a == 1);
-        if (a == 1 && !Io.WantTextInput) SurTouche?.Invoke(k);
+        if (a == 1 && !Io.WantTextInput) SurTouche?.Invoke(k, lettre, (m & 2) != 0, (m & 1) != 0);
     }
     private static ImGuiKey Code(int k) => k switch
     {
@@ -106,7 +108,7 @@ public sealed unsafe class Panneaux
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static void Copier(nint c, byte* t) => Glfw.glfwSetClipboardString(_seul._f, Marshal.PtrToStringUTF8((nint) t) ?? "");
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])] private static byte* Coller(nint c) => Glfw.glfwGetClipboardString(_seul._f);
 
-    public void Commencer(double temps)
+    public void Commencer(double temps, Vector2? souris = null)
     {
         int l, h, fl, fh; Glfw.glfwGetWindowSize(_f, &l, &h); Glfw.glfwGetFramebufferSize(_f, &fl, &fh);
         var io = Io;
@@ -115,6 +117,7 @@ public sealed unsafe class Panneaux
         io.DeltaTime = (float) Math.Clamp(temps - _avant, 1e-5, .25);
         _avant = temps;
         double x, y; Glfw.glfwGetCursorPos(_f, &x, &y);
+        if (souris is { } impose) (x, y) = (impose.X, impose.Y);
         if (SourisPrise) io.AddMousePosEvent(-float.MaxValue, -float.MaxValue); else io.AddMousePosEvent((float) x, (float) y);
         ImGui.NewFrame();
     }

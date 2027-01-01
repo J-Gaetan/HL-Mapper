@@ -1,5 +1,15 @@
 # Versions
 
+## 0.10.0
+
+- L'application Windows modifie la carte. Clic pour choisir un objet, cadre pour en prendre plusieurs, et le menu « Un clic prend » : l'objet seul, ce qui le touche, tous les mêmes, le niveau ou le lieu entier. Contour orange, visible à travers les murs.
+- Poignées pour déplacer, tourner et agrandir, en global ou en local, avec l'aimant et la mesure pendant le geste. Maj et glisser : on déplace une copie. Position, rotation et taille se tapent aussi au clavier.
+- Masquer, dupliquer, copier, coller, poser au sol, remettre d'origine, annuler et rétablir, avec les mêmes touches que l'éditeur.
+- « Objets à placer » : tous les modèles du jeu, avec recherche. L'objet suit la souris sur le décor, la molette le tourne, un clic le pose.
+- « Ma carte » : la liste de ce qui est placé, modifié ou masqué.
+- L'éditeur et l'application travaillent sur les mêmes cartes. Ce qui change dans l'un arrive dans l'autre en quelques secondes, et rien ne s'écrase si les deux changent en même temps. Scènes, personnages, lumières et réglages de portes sont gardés tels quels.
+- Hitbox avec la touche H dans l'application, comme dans l'éditeur ; F2 cache les panneaux.
+
 ## 0.9.0
 
 - Nouveau : `Atelier de carte.exe`, une vraie application Windows, sans navigateur. C'est sa première étape : elle montre la carte complète et permet de s'y déplacer, avec les hitbox et la recherche de lieux. Pour modifier la carte, garde `Atelier-de-carte.bat` : les deux s'ouvrent côte à côte.

@@ -7,7 +7,7 @@ Projet non officiel, sans lien avec les éditeurs du jeu ni avec Arcane MP. Aucu
 ## Deux façons de l'ouvrir
 
 - `Atelier-de-carte.bat` : l'éditeur complet.
-- `Atelier de carte.exe` : l'application Windows, avec son propre moteur de dessin. Première étape : voir la carte complète et s'y déplacer, beaucoup plus vite. La modification y viendra ensuite.
+- `Atelier de carte.exe` : l'application Windows, avec son propre moteur de dessin, beaucoup plus rapide. On y voit la carte complète, on y déplace, ajoute et masque des objets. Scènes, personnages et envoi au serveur restent dans l'éditeur pour l'instant ; les deux partagent les mêmes cartes.
 
 ## Ce qu'il fait
 

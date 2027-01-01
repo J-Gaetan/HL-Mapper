@@ -112,7 +112,7 @@ internal sealed class Appli
     private static (List<string> Libres, Dictionary<string, string> Options) Decouper(IEnumerable<string> mots)
     {
         var drapeaux = new HashSet<string> { "sans-ouvrir", "navigateur", "hitbox", "sans-occlusion", "sans-lointain", "solides-caches", "panneaux" };
-        var valeurs = new HashSet<string> { "port", "photo", "vue", "taille", "rayon", "textures", "attendre", "chercher", "lieu", "lissage" };
+        var valeurs = new HashSet<string> { "port", "photo", "vue", "taille", "rayon", "textures", "attendre", "chercher", "lieu", "lissage", "projet", "script" };
         var libres = new List<string>();
         var options = new Dictionary<string, string>();
         using var e = mots.GetEnumerator();

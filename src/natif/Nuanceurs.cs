@@ -43,7 +43,7 @@ public static class Nuanceurs
             uint i = gl_GlobalInvocationID.x; if (i >= nb) return;
             Instance o = objet[i]; uint g = floatBitsToUint(o.p.w); if (g == 0xffffffffu) return;
             Groupe G = groupe[g]; if ((G.carte & 64u) == 0u) return;
-            uint cle = floatBitsToUint(o.e.w), L = lot[cle & 0x7fffffffu]; if ((L & 1u) == 0u) return;
+            uint cle = floatBitsToUint(o.e.w), L = lot[cle & 0x3fffffffu]; if ((L & 1u) == 0u) return;
             vec3 m = o.p.xyz + tourner(o.q, o.e.xyz * G.boule.xyz), c = m - oeil, e = abs(o.e.xyz); float r = G.boule.w * max(e.x, max(e.y, e.z));
             for (int k = 0; k < 5; k++) if (dot(plans[k].xyz, c) + plans[k].w < -r) return;
             float d = max(length(c) - r * 0.5, 0.05), px = r * echelle / d;
@@ -85,7 +85,9 @@ public static class Nuanceurs
         }
         """;
 
-    public const string Sommets = Commun + """
+    // Dernier mot d'un objet : son lot, puis deux drapeaux. 31 : plan d'eau qu'on ne perce pas. 30 : objet choisi, ou qu'on est en train de poser.
+    /// <summary>choix : on ne dessine pas des couleurs mais le numero de chaque objet, pour savoir ce qui est sous la souris.</summary>
+    public static string Sommets(bool choix) => Commun + (choix ? "#define CHOIX\n" : "") + """
         layout(location = 0) in vec3 p; layout(location = 1) in vec3 n; layout(location = 2) in vec2 uv;
         layout(std430, binding = 0) readonly buffer B0 { Instance objet[]; };
         layout(std430, binding = 2) readonly buffer B2 { uint lot[]; };
@@ -93,23 +95,34 @@ public static class Nuanceurs
         layout(std430, binding = 6) readonly buffer B6 { Commande commande[]; };
         uniform mat4 vue; uniform vec3 oeil; uniform uint seau;
         layout(location = 0) out vec3 vPos; layout(location = 1) out vec3 vNormale; layout(location = 2) out vec2 vUv; layout(location = 3) flat out uint vMatiere; layout(location = 4) flat out uint vLoin;
+        #ifdef CHOIX
+        layout(location = 5) flat out uint vObjet; uniform int saute;
+        #endif
         void main() {
-            Instance o = objet[visible[gl_BaseInstanceARB + gl_InstanceID]];
+            uint numero = visible[gl_BaseInstanceARB + gl_InstanceID]; Instance o = objet[numero];
             vPos = tourner(o.q, p * o.e.xyz) + (o.p.xyz - oeil);
             vNormale = tourner(o.q, n / max(abs(o.e.xyz), 1e-5) * sign(o.e.xyz + 1e-9)); vUv = uv;
-            vMatiere = commande[seau + gl_DrawIDARB].matiere; uint cle = floatBitsToUint(o.e.w); vLoin = (lot[cle & 0x7fffffffu] & 2u) | (cle >> 31);
+            vMatiere = commande[seau + gl_DrawIDARB].matiere; uint cle = floatBitsToUint(o.e.w); vLoin = (lot[cle & 0x3fffffffu] & 2u) | (cle >> 31);
             gl_Position = vue * vec4(vPos, 1.0);
             if (vLoin != 0u) gl_Position.z *= 0.9985; // la copie lointaine reste derriere le vrai decor
+        #ifdef CHOIX
+            vObjet = vLoin != 0u ? 0u : numero + 1u;
+            if (saute != 0 && (cle & 0x40000000u) != 0u) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+        #endif
         }
         """;
 
     /// <summary>genre : 0 opaque, 1 decoupe, 2 marque posee, 3 transparent, 4 hitbox.</summary>
-    public static string Pixels(int genre, bool loin) => Commun + $"#define GENRE {genre}\n{(loin ? "#define LOIN\n" : "")}" + """
+    public static string Pixels(int genre, bool loin, bool choix = false) => Commun + $"#define GENRE {genre}\n{(loin ? "#define LOIN\n" : "")}{(choix ? "#define CHOIX\n" : "")}" + """
         layout(location = 0) in vec3 vPos; layout(location = 1) in vec3 vNormale; layout(location = 2) in vec2 vUv; layout(location = 3) flat in uint vMatiere; layout(location = 4) flat in uint vLoin;
         layout(std430, binding = 11) readonly buffer B11 { Matiere matiere[]; };
         layout(binding = 0) uniform sampler2DArray couleur; layout(binding = 1) uniform sampler2DArray opacite; layout(binding = 3) uniform sampler2D couverture;
         uniform vec3 oeil, soleil, ciel, brume; uniform vec2 porteeBrume; uniform int sansTexture;
+        #ifdef CHOIX
+        layout(location = 5) flat in uint vObjet; layout(location = 0) out uint numero;
+        #else
         layout(location = 0) out vec4 image;
+        #endif
         void main() {
             Matiere M = matiere[vMatiere]; uint f = M.i.z; vec4 c = vec4(M.teinte.rgb, 1.0);
             vec2 dx = dFdx(vUv), dy = dFdy(vUv);
@@ -133,11 +146,15 @@ public static class Nuanceurs
             c.a *= M.motif[3].a;
             if (c.a < 0.004) discard;
         #endif
+        #ifdef CHOIX
+            numero = vObjet; if (GENRE >= 2 && GENRE < 4 && c.a < 0.12) discard;
+        #else
             vec3 n = normalize(vNormale); if (dot(n, vPos) > 0.0) n = -n;
             vec3 lumiere = soleil * max(dot(n, normalize(vec3(60.0, 100.0, 35.0))), 0.0) + mix(vec3(0.205, 0.168, 0.120), vec3(0.807, 0.880, 0.913), n.y * 0.5 + 0.5) * ciel;
             c.rgb *= lumiere * 0.31831;
             c.rgb = mix(c.rgb, brume, clamp((length(vPos) - porteeBrume.x) / (porteeBrume.y - porteeBrume.x), 0.0, 1.0));
             image = c;
+        #endif
         }
         """;
 
@@ -172,6 +189,26 @@ public static class Nuanceurs
         #version 450 core
         layout(location = 0) in vec2 uv; layout(binding = 0) uniform sampler2D t; layout(location = 0) out vec4 image;
         void main() { vec3 c = clamp(texture(t, uv).rgb, 0.0, 1.0); image = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0); }
+        """;
+
+    /// <summary>Silhouette des objets choisis.</summary>
+    public const string SilhouetteSommets = Commun + """
+        layout(location = 0) in vec3 p; layout(std430, binding = 0) readonly buffer B0 { Instance objet[]; };
+        uniform mat4 vue; uniform vec3 oeil; uniform uint debut;
+        void main() { Instance o = objet[debut + gl_InstanceID]; gl_Position = vue * vec4(tourner(o.q, p * o.e.xyz) + (o.p.xyz - oeil), 1.0); }
+        """;
+    public const string SilhouettePixels = "#version 450 core\nlayout(location = 0) out float image; void main() { image = 1.0; }";
+
+    /// <summary>Contour orange : le bord de la silhouette, visible aussi derriere un mur.</summary>
+    public const string Contour = """
+        #version 450 core
+        layout(location = 0) in vec2 uv; layout(binding = 0) uniform sampler2D masque; uniform vec2 pas; layout(location = 0) out vec4 image;
+        void main() {
+            float ici = texture(masque, uv).r, loin = 0.0, pres = 0.0;
+            for (int i = 0; i < 12; i++) { float a = float(i) * 0.5235988; vec2 d = vec2(cos(a), sin(a)) * pas; loin = max(loin, texture(masque, uv + d * 2.2).r); pres = max(pres, texture(masque, uv + d * 1.2).r); }
+            float bord = max(pres, loin * 0.55) * (1.0 - ici);
+            image = vec4(1.0, 0.604, 0.180, max(bord, ici * 0.16)); if (image.a < 0.01) discard;
+        }
         """;
 
     public const string PanneauSommets = """
