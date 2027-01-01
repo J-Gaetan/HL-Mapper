@@ -13,9 +13,9 @@ export function creerKits(x) {
     noms = await api('kits');
     const b = x.boiteDe(ids), c = b.getCenter(new THREE.Vector3()); c.y = b.min.y;
     const o = versJeu(c, new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)); // le pied du groupe
-    const objets = ids.map((id) => { const { modele, habits, classe, nom, g, t, pieces, collision, couche, vif } = placer(x.fiche(id), o, -1); return { modele, habits, classe: 'Ajout', nom, g: g === 'vivants' ? g : 'objets', t, pieces: pieces?.map((p) => ({ modele: p.modele, habits: p.habits || '', g: p.g || 'objets', t: p.t })), collision, couche, vif }; });
+    const objets = ids.map((id) => { const { modele, habits, classe, nom, g, t, pieces, collision, couche, vif, porte, plus } = placer(x.fiche(id), o, -1); return { porte, plus, modele, habits, classe: /^BP_/.test(classe ?? '') ? classe : 'Ajout', nom, g: g === 'vivants' ? g : 'objets', t, pieces: pieces?.map((p) => ({ modele: p.modele, habits: p.habits || '', g: p.g || 'objets', t: p.t })), collision, couche, vif }; });
     const n = el('input', { required: true, maxLength: 40, pattern: "[\\p{L}\\p{N}][\\p{L}\\p{N} _\\-]*", title: 'Lettres, chiffres, espaces, - et _', placeholder: 'Coin lecture' });
-    const f = x.fenetre(el('h2', { textContent: 'Enregistrer comme kit' }), el('p', { className: 'petit', style: 'margin:0', textContent: `${pluriel(objets.length, 'élément')}. Tu le retrouveras dans l'onglet Objets, menu « Mes kits », pour toutes tes cartes.` }), el('label', {}, el('span', { textContent: 'Nom' }), n), el('div', { className: 'rang' }, el('button', { className: 'fort', textContent: 'Enregistrer' }), x.fermer('Annuler')));
+    const f = x.fenetre(el('h2', { textContent: 'Enregistrer comme kit' }), el('p', { className: 'petit', style: 'margin:0', textContent: `${pluriel(objets.length, 'élément')}. Tu le retrouveras dans l'onglet Objets, « Kits », pour toutes tes cartes.` }), el('label', {}, el('span', { textContent: 'Nom' }), n), el('div', { className: 'rang' }, el('button', { className: 'fort', textContent: 'Enregistrer' }), x.fermer('Annuler')));
     f.onsubmit = essayer(async (ev) => {
       const nom = n.value.trim();
       if (noms.some((k) => k.toLowerCase() === nom.toLowerCase()) && !n.dataset.sur) { ev.preventDefault(); n.dataset.sur = '1'; f.querySelector('.fort').textContent = 'Remplacer'; avis(`Le kit « ${nom} » existe déjà. Clique sur Remplacer, ou change le nom.`, true); n.oninput = () => { delete n.dataset.sur; f.querySelector('.fort').textContent = 'Enregistrer'; }; return; }
@@ -37,7 +37,7 @@ export function creerKits(x) {
     if ($('genreobjet').value !== 'kits') return;
     const vus = noms.filter((n) => n.toLowerCase().includes(q));
     x.grille($('objets'), vus.map((nom) => ({ cle: nom, titre: nom, retirer: () => retirer(nom), dessiner: async (c, encore) => { const k = await lire(nom); if (encore()) await x.visionneuse.vignetteGroupe(k.objets.flatMap((e) => [...x.morceaux(e)].map((m) => ({ modele: m.modele, habits: m.habits, t: m.ou.t }))), c, encore); } })), poser, $('objets'));
-    $('nobjets').textContent = noms.length ? `${pluriel(noms.length, 'kit')}. Clique pour en poser un devant toi.` : 'Aucun kit pour le moment. Sélectionne plusieurs objets, puis « Enregistrer comme kit » dans le panneau de droite.';
+    $('nobjets').textContent = noms.length ? `${pluriel(noms.length, 'kit')}. Clique pour en poser un devant toi.` : 'Aucun kit pour le moment. Sélectionne plusieurs objets, puis menu Édition, « Enregistrer comme kit ».';
   }
   return { enregistrer, poser, montrer };
 }

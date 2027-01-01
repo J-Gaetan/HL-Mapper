@@ -40,8 +40,10 @@ const MAKERS = {
     };
     if (item.material) options.material = item.material;
     if (item.materials) options.materials = item.materials;
+    if (item.options) Object.assign(options, item.options);
     const object = WorldObject.create(keyOf(item), item.model, options);
-    return object && enterArea(object);
+    if (object && item.world) object.setVirtualWorld(item.world, AREA); else if (object) enterArea(object);
+    return object;
   },
   lights: (item) => Light.create(keyOf(item), item.kind, { ...at(item), ...item.rotation, ...item.options, map: AREA }),
   labels: (item) => TextLabel.create(item.position.x, item.position.y, item.position.z, item.text, item.options),
@@ -194,8 +196,9 @@ function reload() {
   let next;
   try { next = read("map.json"); } catch (error) { console.error("map.json illisible, la carte reste comme avant :", String(error)); return false; }
   if ((next.area || "Overland") !== (MAP.area || "Overland")) { console.warn(`Cette carte change de region : tape ensure ${NAME} dans la console.`); return false; }
-  if (typeof fermerScenes === "function") fermerScenes(); // les objets des scenes repartent de leur place de depart
-  const moved = new Set((MAP.scenes || []).flatMap((s) => s.groupes.flatMap((g) => g.membres.map((m) => m.id))));
+  if (typeof fermerScenes === "function") fermerScenes(); // les objets des scenes et les portes repartent de leur place de depart
+  if (typeof fermerPortes === "function") fermerPortes();
+  const moved = new Set([...(MAP.scenes || []).flatMap((s) => s.groupes.flatMap((g) => g.membres.map((m) => m.id))), ...(MAP.portes || []).flatMap((p) => p.battants.flatMap((b) => b.membres.map((m) => m.id)))]);
   const before = new Map(ALL.map((entry) => [entry.item.id, JSON.stringify([entry.kind, entry.item])]));
   MAP = next;
   ALL = collect();
@@ -212,6 +215,7 @@ function reload() {
   hideAll();
   placeAll(ALL, () => setTimeout(report, 1500));
   if (typeof ouvrirScenes === "function") ouvrirScenes();
+  if (typeof ouvrirPortes === "function") ouvrirPortes();
   return true;
 }
 
@@ -220,6 +224,7 @@ Events.on("resourceStart", (resource) => {
   hideAll();
   placeAll(ALL, () => setTimeout(report, 1500));
   if (typeof ouvrirScenes === "function") ouvrirScenes();
+  if (typeof ouvrirPortes === "function") ouvrirPortes();
   watching = setInterval(() => { const now = stamp(); if (now && now !== applied) { applied = now; reload(); } }, 1000);
 });
 
@@ -228,6 +233,7 @@ Events.on("resourceStop", (resource) => {
   stopped = true;
   clearInterval(watching);
   if (typeof fermerScenes === "function") fermerScenes();
+  if (typeof fermerPortes === "function") fermerPortes();
   for (const key of hiddenByUs) LevelObjects.show(key);
 });
 

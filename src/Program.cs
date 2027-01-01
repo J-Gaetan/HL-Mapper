@@ -21,7 +21,8 @@ internal sealed class Appli
 {
     private const string Aide = """
         Commandes :
-          editeur                               ouvre l'editeur 3D dans le navigateur (c'est aussi ce que fait le .bat)
+          editeur                               ouvre l'editeur 3D dans sa fenetre (c'est aussi ce que fait le .bat)
+          editeur --navigateur                  ouvre l'editeur 3D dans ton navigateur habituel
           console                               mode texte
           index                                 lit tous les niveaux du jeu (long, une seule fois)
           niveaux <texte>                       cherche des niveaux par leur nom
@@ -69,7 +70,7 @@ internal sealed class Appli
             var (libres, options) = Decouper(mots.Skip(1));
             switch (mots[0].ToLowerInvariant())
             {
-                case "editeur": new Serveur(R, () => J).Lancer(!options.ContainsKey("sans-ouvrir"), (int) (Nombre(options, "port") ?? 0)); break;
+                case "editeur": new Serveur(R, () => J).Lancer(!options.ContainsKey("sans-ouvrir"), options.ContainsKey("navigateur"), (int) (Nombre(options, "port") ?? 0)); break;
                 case "console": Boucle(); break;
                 case "index": Index(); break;
                 case "niveaux": Niveaux(string.Join(' ', libres)); break;
@@ -97,7 +98,7 @@ internal sealed class Appli
 
     private static (List<string> Libres, Dictionary<string, string> Options) Decouper(IEnumerable<string> mots)
     {
-        var drapeaux = new HashSet<string> { "sans-ouvrir" };
+        var drapeaux = new HashSet<string> { "sans-ouvrir", "navigateur" };
         var valeurs = new HashSet<string> { "port" };
         var libres = new List<string>();
         var options = new Dictionary<string, string>();

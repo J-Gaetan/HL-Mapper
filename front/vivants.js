@@ -104,9 +104,9 @@ export function creerVivants(x) {
   const genreDe = (genre, r) => (genre === 'autre' ? r.id.split('-')[0] : genre);
 
   /** Pose un nouvel element devant la camera. */
-  async function creer(genre, r) {
+  async function creer(genre, r, ou) {
     genre = genreDe(genre, r);
-    const G = GENRES[genre], p = x.devant(); p.y += G.haut ?? 0;
+    const G = GENRES[genre], p = ou?.clone() ?? x.devant(); p.y += G.haut ?? 0;
     const lacet = Math.atan2(camera.position.z - p.z, camera.position.x - p.x) * 180 / Math.PI; // il regarde vers toi
     const taille = genre === 'mur' ? [0.2, 4, 3] : genre === 'zone' ? (r.id === 'zone-boule' ? [6, 6, 6] : [6, 6, 3]) : [1, 1, 1];
     const [X, Y, Z] = versJeu(p, new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));

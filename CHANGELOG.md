@@ -1,5 +1,19 @@
 # Versions
 
+## 0.8.0
+
+- Nouvelle interface, sombre : menus en haut (Fichier, Édition, Ajouter, Vue, Calques, Aller, Aide), barre d'outils, bibliothèque à gauche, « Ma carte » et les propriétés à droite. La sélection se voit à son contour orange.
+- L'Atelier s'ouvre dans sa propre fenêtre, sans onglets ni extensions, et demande la carte graphique la plus puissante du PC. La fermer ferme tout. Pour revenir au navigateur : `Atelier-de-carte.bat editeur --navigateur`.
+- Carte complète : tout le monde ouvert s'affiche d'un coup, du château aux montagnes, avec les copies lointaines du jeu. Le détail se charge autour de toi. Double-clic au loin : on y va.
+- Le sol a son image, peinte par le jeu, au lieu d'un vert uni.
+- Portes : elles étaient affichées tournées d'un quart de tour, en travers de leur mur. Près de 700 portes et portails sont remis droits, battants et cadres.
+- Portes qui s'ouvrent : une porte déplacée, dupliquée ou ajoutée s'ouvre en jeu avec F, autour de ses gonds, en s'écartant du joueur, avec son bruit. Les deux battants d'une porte double vont ensemble. « Essayer ici » la fait bouger dans l'Atelier.
+- Portes du jeu laissées à leur place : ouverte, fermée, fermée à clé ou déverrouillée pour tout le monde, et niveau d'Alohomora.
+- Hitbox (touche H) : tout ce qui bloque les joueurs, murs invisibles du jeu compris. Un clic sur un mur invisible permet de le masquer.
+- Poignées en Global ou en Local (touche L), aussi pour plusieurs objets. La distance, l'angle ou la taille s'affiche pendant le geste. Pas de l'aimant au choix, de 1 cm à 1 m.
+- Bibliothèque : aperçu qui tourne, avec la taille et le nombre de triangles, avant de placer. Glisser un modèle dans la vue, favoris, effets du jeu, et « Seulement ce que le jeu place lui-même ».
+- Plus de réglages par objet : invite, physique (il tombe et se pousse), distance d'affichage et de chargement, effet et son attachés, animation, monde virtuel.
+
 ## 0.7.1
 
 - Murs invisibles : le jeu en pose sous certains meubles, à part d'eux (tables de la Grande Salle…). Ils restaient en place et bloquaient les joueurs quand on déplaçait ou masquait le meuble. Ils partent maintenant avec lui à l'envoi. Une case des Réglages permet de les garder.

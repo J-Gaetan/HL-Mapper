@@ -36,18 +36,53 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
     private int _faits, _total, _port;
     private bool _indexation;
 
-    public void Lancer(bool navigateur, int port)
+    public void Lancer(bool ouvrir, bool dansNavigateur, int port)
     {
         var ecoute = Demarrer(port);
         var adresse = $"http://localhost:{_port}/?cle={_cle}";
-        Console.WriteLine($"{Environment.NewLine}Editeur ouvert dans ton navigateur : {adresse}");
-        Console.WriteLine("Laisse cette fenetre ouverte pendant que tu travailles. Ctrl+C ou la croix pour quitter.");
         Task.Run(Preparer);
-        if (navigateur) Process.Start(new ProcessStartInfo(adresse) { UseShellExecute = true });
+        var fenetre = ouvrir && !dansNavigateur ? Fenetre(adresse) : null;
+        if (ouvrir && fenetre is null) Process.Start(new ProcessStartInfo(adresse) { UseShellExecute = true });
+        Console.WriteLine($"{Environment.NewLine}{(fenetre is null ? "Editeur ouvert dans ton navigateur" : "Editeur ouvert dans sa fenetre")} : {adresse}");
+        Console.WriteLine("Laisse cette fenetre noire ouverte pendant que tu travailles. Ctrl+C ou la croix pour quitter.");
         while (ecoute.IsListening)
         {
             var c = ecoute.GetContext();
             Task.Run(() => Repondre(c));
+        }
+    }
+
+    /// <summary>
+    /// Ouvre l'Atelier dans une fenetre a lui, sans onglets ni extensions, sur la carte graphique la plus puissante : sur un portable, le navigateur
+    /// prend souvent la petite. C'est Edge, present sur tout Windows, ou Chrome. Fermer la fenetre ferme l'Atelier.
+    /// </summary>
+    private Process? Fenetre(string adresse)
+    {
+        string D(Environment.SpecialFolder d, string suite) => Environment.GetFolderPath(d) is { Length: > 0 } b ? Path.Combine(b, suite) : "";
+        const string edge = @"Microsoft\Edge\Application\msedge.exe", chrome = @"Google\Chrome\Application\chrome.exe";
+        string[] connus = [Environment.GetEnvironmentVariable("ATELIER_FENETRE") ?? "", D(Environment.SpecialFolder.ProgramFilesX86, edge), D(Environment.SpecialFolder.ProgramFiles, edge), D(Environment.SpecialFolder.ProgramFiles, chrome), D(Environment.SpecialFolder.ProgramFilesX86, chrome), D(Environment.SpecialFolder.LocalApplicationData, chrome)];
+        if (connus.FirstOrDefault(File.Exists) is not { } programme) return null;
+        try
+        {
+            var p = new ProcessStartInfo(programme) { UseShellExecute = false };
+            foreach (var a in new[] { $"--app={adresse}", $"--user-data-dir={Path.Combine(r.Sortie, "fenetre")}", "--force_high_performance_gpu", "--disable-extensions", "--disable-background-mode", "--no-first-run", "--no-default-browser-check", "--start-maximized" }) p.ArgumentList.Add(a);
+            var ouverte = Process.Start(p);
+            if (ouverte is null) return null;
+            var debut = DateTime.UtcNow;
+            Task.Run(async () =>
+            {
+                await ouverte.WaitForExitAsync();
+                if (DateTime.UtcNow - debut < TimeSpan.FromSeconds(5)) return; // la fenetre etait deja ouverte : elle a pris le relais
+                await Task.Delay(1500); // le dernier enregistrement finit d'arriver
+                Serilog.Log.CloseAndFlush();
+                Environment.Exit(0);
+            });
+            return ouverte;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            Serilog.Log.Warning(e, "Fenetre impossible, on passe par le navigateur");
+            return null;
         }
     }
 
@@ -144,12 +179,13 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
                 case "montrer" when ecriture: Fin(s, 200, "application/json", Json(Montrer(Corps(q)))); break;
                 case "etat": Fin(s, 200, "application/json", Json(Etat())); break;
                 case "lieux": Fin(s, 200, "application/json", Json(Lieux())); break;
-                case "recherche": Fin(s, 200, "application/json", Json(Recherche(q.QueryString["q"] ?? "", q.QueryString["genre"] ?? ""))); break;
+                case "recherche": Fin(s, 200, "application/json", Json(Recherche(q.QueryString["q"] ?? "", q.QueryString["genre"] ?? "", q.QueryString["poses"] == "1"))); break;
                 case "ou": Pret(); Fin(s, 200, "application/json", Json(Explorer().Ou(Chemin(q.QueryString["c"])))); break;
                 case "dossier": Fin(s, 200, "application/json", Json(q.QueryString["q"] is { Length: > 0 } cherche ? Explorer().Chercher(cherche) : Explorer().Dossier(q.QueryString["c"] ?? ""))); break;
                 case "fichier": Fin(s, 200, "application/json", Json(Explorer().Fichier(Fiche(q.QueryString["c"]), q.QueryString["ext"] ?? ""))); break;
                 case "image": Fin(s, 200, "image/png", Image(Chemin(q.QueryString["c"]))); break;
                 case "zone": Fin(s, 200, "application/json", Json(Lire(Corps(q)))); break;
+                case "monde": Fin(s, 200, "application/json", Monde()); break;
                 case "projets": Fin(s, 200, "application/json", Json(Projets())); break;
                 case "projet" when ecriture: Fin(s, 200, "application/json", Json(Garder(Corps(q)))); break;
                 case "projet": Fin(s, 200, "application/json", File.ReadAllBytes(FichierProjet(q.QueryString["nom"] ?? ""))); break;
@@ -245,13 +281,15 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         return new { modeles, tete, exact };
     }
 
-    private object Recherche(string texte, string genre)
+    private object Recherche(string texte, string genre, bool poses)
     {
         var (jeu, _) = Pret();
+        var pose = poses ? Explorer().Poses() : null;
+        if (poses && pose is null) return new { pret = false };
         var mots = texte.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         List<string> tous;
         lock (_verrou) tous = genre == "sons" ? jeu.Sons() : jeu.Fiches(genre switch { "vivants" => "SK_", "matieres" => "MI_", "effets" => "VFX_NS_", _ => "SM_" });
-        var trouves = tous.Where(c => mots.All(m => c.Contains(m, StringComparison.OrdinalIgnoreCase))).ToList();
+        var trouves = tous.Where(c => mots.All(m => c.Contains(m, StringComparison.OrdinalIgnoreCase)) && (pose is null || pose(c))).ToList();
         return new { total = trouves.Count, modeles = trouves.Take(240) };
     }
 
@@ -286,6 +324,41 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
                 .Concat(l.Courbes.Select(c => new { id = Id("courbe", c.Quoi.Nom, c.Quoi.Monde, () => { using var dto = new StaticMeshDto(jeu.Composant<USplineMeshComponent>(c.Quoi.Niveau, c.Quoi.Numero), EMeshQuality.Highest); return Forme.De(dto).Habiller(c.Quoi.Habits); }), nom = c.Quoi.Acteur, g = "courbes", n = c.Niveau, t = M(c.Quoi.Monde) })).ToList(),
             reperes = l.Reperes.Select(x => new { c = x.Quoi.Cle, k = x.Quoi.Classe, g = x.Quoi.Genre, i = x.Quoi.Info, n = x.Niveau, t = M(x.Quoi.Monde), f = x.Quoi.Forme }).ToList(),
         };
+    }
+
+    private byte[]? _lointain;
+
+    /// <summary>Tout le monde ouvert vu de loin, avec les copies allegees que le jeu a preparees : terrain, forets, villages, chateau.</summary>
+    private byte[] Monde()
+    {
+        var (jeu, rep) = Pret();
+        lock (_verrou) if (_lointain is not null) return _lointain;
+        rep.Placer(rep.Niveaux.Keys.First()); // relie les niveaux au monde ouvert
+        var (modeles, habits) = (new Liste(), new Liste());
+        var (niveaux, objets) = (new List<object>(), new List<object>());
+        foreach (var (f, finesse, pose) in rep.Lointains().OrderBy(x => x.Fiche.Chemin, StringComparer.OrdinalIgnoreCase))
+        {
+            Contenu? c;
+            try { c = jeu.Contenu(f.Chemin); } catch (Exception e) { Serilog.Log.Warning(e, "Niveau illisible : {Chemin}", f.Chemin); continue; }
+            if (c is null) continue;
+            var avant = objets.Count;
+            foreach (var p in c.Objets.Concat(c.Morceaux))
+            {
+                if (p.CheminMesh == "" || !p.Visible) continue;
+                var t = Niveau.Fois(p.Monde, pose);
+                objets.Add(new object[] { niveaux.Count, modeles.Numero(p.CheminMesh), habits.Numero(p.Habits), new[] { t.Translation.X, t.Translation.Y, t.Translation.Z, t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W, t.Scale3D.X, t.Scale3D.Y, t.Scale3D.Z } });
+            }
+            if (objets.Count == avant) continue;
+            // Emprise du niveau : beaucoup de ces copies ont leur point d'ancrage a l'origine du monde.
+            var (x0, y0, x1, y1) = (float.MaxValue, float.MaxValue, float.MinValue, float.MinValue);
+            foreach (var p in c.Objets.Concat(c.Morceaux).Where(p => p.CheminMesh != "" && p.Visible).AsParallel().Select(p => jeu.Emprise(p.CheminMesh)?.Dans(Niveau.Fois(p.Monde, pose))).Where(e => e is not null).Select(e => e!.Value).ToList())
+                (x0, y0, x1, y1) = (MathF.Min(x0, p.Milieu.X - p.Demi.X), MathF.Min(y0, p.Milieu.Y - p.Demi.Y), MathF.Max(x1, p.Milieu.X + p.Demi.X), MathF.Max(y1, p.Milieu.Y + p.Demi.Y));
+            if (x1 < x0) { objets.RemoveRange(avant, objets.Count - avant); continue; }
+            niveaux.Add(new { nom = Repertoire.NomCourt(f.Chemin), d = finesse, b = new[] { x0, y0, x1, y1 } });
+        }
+        var octets = Json(new { modeles = modeles.Valeurs, habits = habits.Valeurs, niveaux, objets });
+        lock (_verrou) _lointain = octets;
+        return octets;
     }
 
     // La nature entre dans la cle du cache : "sol" remplace "terrain", dont les dalles gardees sur disque etaient decalees.
@@ -719,6 +792,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
             var habits = (o["habits"]?.GetValue<string>() ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries).Select(h => h.Split('=', 2)).Where(h => h.Length == 2 && int.TryParse(h[0], out var n) && n < 64).Take(16);
             var remplaces = new JsonObject(habits.Select(h => KeyValuePair.Create(h[0], (JsonNode?) h[1])));
             if (remplaces.Count > 0) element["materials"] = remplaces;
+            if (o["plus"] is JsonObject plus) Plus(element, plus, nomObjet);
             objets.Add(element);
         }
         var scenes = d["scenes"]?.DeepClone().AsArray() ?? [];
@@ -726,6 +800,21 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         {
             m!["id"] = renvois[m["ref"]!.GetValue<string>()];
             m.AsObject().Remove("ref");
+        }
+        var portes = d["portes"]?.DeepClone().AsArray() ?? [];
+        foreach (var m in portes.SelectMany(x => x!["battants"]!.AsArray()).SelectMany(b => b!["membres"]!.AsArray()))
+        {
+            m!["id"] = renvois[m["ref"]!.GetValue<string>()];
+            m.AsObject().Remove("ref");
+        }
+        var verrous = new JsonArray();
+        foreach (var v in d["verrous"]?.AsArray() ?? [])
+        {
+            // « /Game/…/SUB_X.SUB_X:PersistentLevel.Acteur » : le chemin d'une porte posee dans un niveau.
+            var (niveau, acteur) = (v!["niveau"]!.GetValue<string>(), v["acteur"]!.GetValue<string>());
+            var court = Repertoire.NomCourt(niveau);
+            var paquet = Regex.Replace(niveau, "^[^/]+/Content/", "/Game/");
+            verrous.Add(new JsonObject { ["nom"] = v["nom"]?.DeepClone(), ["acteur"] = acteur, ["court"] = court, ["selecteur"] = $"{paquet}.{court}:PersistentLevel.{acteur}", ["x"] = v["x"]!.DeepClone(), ["y"] = v["y"]!.DeepClone(), ["z"] = v["z"]!.DeepClone(), ["etat"] = v["etat"]!.DeepClone() });
         }
         // Ligne de temps : ce qui ferait echouer le serveur de jeu.
         foreach (var (scene, etape) in scenes.SelectMany(x => x!["etats"]!.AsArray().Select(e => (x["nom"]!.GetValue<string>(), e!))))
@@ -773,7 +862,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         actifs += genres.Values.Sum(g => g.Count);
         foreach (var (genre, max, quoi) in new[] { ("labels", 512, "textes"), ("zones", 4096, "zones"), ("barriers", 1024, "murs invisibles") })
             if (genres[genre].Count > max) throw new Probleme($"Trop de {quoi} : {max} au plus.");
-        if (cacher.Count + objets.Count + actifs == 0) throw new Probleme("Rien à exporter : tu n'as encore rien changé.");
+        if (cacher.Count + objets.Count + actifs + verrous.Count == 0) throw new Probleme("Rien à exporter : tu n'as encore rien changé.");
         if (cacher.Count > 50000) throw new Probleme("Arcane MP masque au plus 50 000 objets.");
 
         // Les programmes de la ressource sont les memes pour toutes les cartes : tant qu'ils ne changent pas, map.json suffit et le serveur le relit tout seul.
@@ -782,7 +871,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         foreach (var cote in new[] { "server", "client" })
         {
             Directory.CreateDirectory(Path.Combine(cible, cote));
-            string[] morceaux = cote == "server" ? ["mouvement", "main", "scenes"] : ["main", "scenes"];
+            string[] morceaux = cote == "server" ? ["mouvement", "main", "scenes", "portes"] : ["main", "scenes"];
             var f = Path.Combine(cible, cote, "main.js");
             var code = string.Join("\n", morceaux.Select(m => Encoding.UTF8.GetString(Interne($"ressource/{cote}/{m}.js")))).Replace("__NAME__", nom);
             if (File.Exists(f) && File.ReadAllText(f) == code) continue;
@@ -808,9 +897,29 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
             ["hide"] = new JsonArray(cacher.Select(c => (JsonNode) c).ToArray()), ["objects"] = objets, ["scenes"] = scenes,
         };
         foreach (var (genre, l) in genres) if (l.Count > 0) carte[genre] = l;
+        if (portes.Count > 0) carte["portes"] = portes;
+        if (verrous.Count > 0) carte["verrous"] = verrous;
         Ecrire(Path.Combine(cible, "map.json"), carte); // en dernier : c'est lui que le serveur surveille
         if (loin) r.Distant.Deposer(nom, cible, programmes);
         return new { dossier = loin ? $"{r.Distant.Adresse} : {r.Distant.Dossier}/{nom}" : cible, distant = loin, places = objets.Count, vivants = actifs, masques = cacher.Count, murs = murs.Count, surServeur = loin || r.Ressources != "", nouveau, programmes, envoi };
+    }
+
+    /// <summary>Reglages de jeu d'un objet : invite, portees, effet, son, animation, physique, monde virtuel.</summary>
+    private static void Plus(JsonObject element, JsonObject plus, string nom)
+    {
+        string? T(string k) => plus[k]?.GetValue<string>() is { Length: > 0 } v ? v : null;
+        double? N(string k) => plus[k] is { } v && double.IsFinite(v.GetValue<double>()) ? v.GetValue<double>() : null;
+        string Asset(string v) => Regex.IsMatch(v, @"^/[A-Za-z0-9_]+(/[^/.\s]+)+\.[^/.\s]+$") ? v : throw new Probleme($"« {nom} » : ce chemin n'est pas complet : {v}");
+        var options = new JsonObject();
+        if (T("invite") is { } invite) options["promptText"] = invite;
+        if (N("vu") is { } vu) options["drawDistance"] = Math.Round(vu * 100);
+        if (N("charge") is { } charge) element["streamRange"] = Math.Clamp(Math.Round(charge * 100), 100, 200000);
+        if (T("effet") is { } effet) options["fx"] = Asset(effet);
+        if (T("animation") is { } animation) options["animation"] = Asset(animation);
+        if (T("son") is { } son) options["sound"] = Regex.IsMatch(son, "^[A-Za-z0-9_]{1,128}$") ? son : throw new Probleme($"« {nom} » : ce n'est pas un nom de son : {son}");
+        if (plus["physique"]?.GetValue<bool>() == true) options["physics"] = true;
+        if (options.Count > 0) element["options"] = options;
+        if (N("monde") is > 0 and var monde) element["world"] = (int) monde;
     }
 
     private static readonly string[] Vivants = ["lights", "labels", "zones", "barriers", "npcs", "beasts", "characters", "sounds", "effects", "points"];

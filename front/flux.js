@@ -72,4 +72,6 @@ function recevoir({ data: m }) {
 }
 /** Abandonne tout ce qui n'est pas encore arrive. */
 export function abandonner() { for (const t of file.splice(0)) t.jeter?.(); if (lots.size) ouvrier.postMessage({ annuler: [...lots.keys()] }); for (const [n, l] of lots) recevoir({ data: { lot: n, fini: true } }); }
+/** Redemande ce qu'un changement de lieu a fait abandonner : pour ce qui sert partout, comme la carte lointaine. */
+export const insister = async (f) => { for (;;) { try { return await f(); } catch (e) { if (!e.abandon) throw e; await new Promise((r) => setTimeout(r, 250)); } } };
 export const enAttente = () => file.length + parCle.size;

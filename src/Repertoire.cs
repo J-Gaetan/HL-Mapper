@@ -213,6 +213,27 @@ public sealed class Repertoire
         @"_LOD\d|LODs?/|_LOD_|shadow_?caster|/Cinematics/|/Missions/|/WorldEvents/|/CQT|Christmas|Halloween|Valentine|Holiday|/Developers/|PrecomputedVisibility|_Blockout|_Archive$|/Test",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+    /// <summary>
+    /// Copies lointaines du monde ouvert, faites par le jeu : _LOD2 pour ce qui est loin, _LOD1 pour ce qui approche, et une version unie du chateau et de Pre-au-Lard.
+    /// Rend, pour chacune, sa finesse (2 : lointaine, 1 : plus fine) et sa position.
+    /// </summary>
+    public IEnumerable<(Fiche Fiche, int Finesse, FTransform Pose)> Lointains()
+    {
+        var parNom = Niveaux.Values.Where(f => !EstSpecial(f.Chemin)).ToLookup(f => NomCourt(f.Chemin), StringComparer.OrdinalIgnoreCase);
+        foreach (var f in Niveaux.Values)
+        {
+            var nom = NomCourt(f.Chemin);
+            if (nom.EndsWith("_LOD_Unified", StringComparison.OrdinalIgnoreCase)) { yield return (f, 2, FTransform.Identity); continue; }
+            if (!nom.EndsWith("_LOD1", StringComparison.OrdinalIgnoreCase) && !nom.EndsWith("_LOD2", StringComparison.OrdinalIgnoreCase)) continue;
+            if (parNom[nom[..^5]].FirstOrDefault(b => _monde.Contains(b.Chemin) && !EstGrotte(b.Chemin)) is not { } source) continue;
+            var d = nom[^1] - '0';
+            var bati = !f.Chemin.Contains("/Overland/", StringComparison.OrdinalIgnoreCase); // chateau et village : leur version unie suffit de loin
+            if (bati && d == 2) continue;
+            // Les maisons du village sont dessinees dans leur propre repere ; le reste est deja a sa place dans le monde.
+            yield return (f, d, bati && f.Chemin.Contains("/Hogsmeade/", StringComparison.OrdinalIgnoreCase) ? Placer(source.Chemin).Pose : FTransform.Identity);
+        }
+    }
+
     /// <summary>Points d'entree du monde ouvert : tout ce qu'ils chargent est a sa vraie place.</summary>
     private static bool EstEntree(string chemin) => System.Text.RegularExpressions.Regex.IsMatch(chemin, @"/Levels/Overland/|/Hogwarts/Hogwarts(_Levels)?$|/LOC_Hogsmeade_STREAM$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 

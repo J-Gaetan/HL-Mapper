@@ -105,6 +105,13 @@ public sealed class Explorateur(Jeu jeu, Repertoire rep)
             });
     }
 
+    /// <summary>Le modele est-il pose quelque part dans le monde ? Rien tant que le releve n'est pas fini.</summary>
+    public Func<string, bool>? Poses()
+    {
+        Relever();
+        return _presence!.IsCompleted ? _presence.Result.ContainsKey : null;
+    }
+
     public object Ou(string modele)
     {
         Relever();

@@ -132,6 +132,7 @@ public sealed class Jeu : IDisposable
             contenu = Niveau.Lire(paquet, niveau, Repertoire.NomCourt(chemin), chemin);
             CoffreNiveaux.Ecrire(chemin, Contenus.Ecrire(contenu));
         }
+        Portes.Redresser(contenu); // apres le cache, qui garde ce que disent les fichiers
         lock (_lus)
         {
             if (_lus.TryAdd(chemin, (contenu, ++_tour))) _poids += contenu.Poids;

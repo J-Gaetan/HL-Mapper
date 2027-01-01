@@ -27,6 +27,7 @@
     <EmbeddedResource Include="web/ressource/client/main.js" LogicalName="ressource/client/main.js" />
     <EmbeddedResource Include="web/ressource/server/mouvement.js" LogicalName="ressource/server/mouvement.js" />
     <EmbeddedResource Include="web/ressource/server/scenes.js" LogicalName="ressource/server/scenes.js" />
+    <EmbeddedResource Include="web/ressource/server/portes.js" LogicalName="ressource/server/portes.js" />
     <EmbeddedResource Include="web/ressource/client/scenes.js" LogicalName="ressource/client/scenes.js" />
   </ItemGroup>
 </Project>

@@ -579,7 +579,7 @@ export function creerScenes(x) {
         numero.set(id, groupes.length);
         groupes.push({ poses, pistes, membres: membres.map((m) => {
           const cle = `s${objets.length}`, p = Mouvement.composer(poses[0], m.place);
-          objets.push({ ref: cle, nom: ref.nom, modele: m.modele, habits: m.habits, t: [...p.slice(0, 7), ...p.slice(7).map((v) => (visible ? v : Math.sign(v || 1) * 0.001))], collision: ref.collision, couche: s.nom });
+          objets.push({ ref: cle, nom: ref.nom, modele: m.modele, habits: m.habits, t: [...p.slice(0, 7), ...p.slice(7).map((v) => (visible ? v : Math.sign(v || 1) * 0.001))], collision: ref.collision, couche: s.nom, plus: ref.plus });
           return { ref: cle, place: m.place };
         }) });
       }

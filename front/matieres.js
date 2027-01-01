@@ -1,9 +1,9 @@
 // Materiaux : textures du jeu envoyees telles quelles a la carte graphique, ou couleurs simples.
 import * as THREE from 'three';
 import { deballer, nomDe } from './commun.js';
-import { annoncer, demander, quandMatieres } from './flux.js';
+import { annoncer, demander, insister, quandMatieres } from './flux.js';
 
-const TEINTES = [[/leaf|leaves|foliage|ivy|grass|moss|bush|fern|tree|hedge|plant|pine/i, 0x7d9457], [/bark|branch|trunk|wood|plank|beam|timber|door|crate|barrel/i, 0x9b7a55],
+const TEINTES = [[/^(?!.*(stone|cobble|floor|rock|brick|wall_|ground|dirt|mud|blend|flake|wood|moss)).*(river|lake|ocean|waterfall|_water|water_)/i, 0x456470], [/leaf|leaves|foliage|ivy|grass|moss|bush|fern|tree|hedge|plant|pine/i, 0x7d9457], [/bark|branch|trunk|wood|plank|beam|timber|door|crate|barrel/i, 0x9b7a55],
   [/roof|slate|shingle|tile/i, 0x66737f], [/glass|window|water|ice/i, 0x8fb4bd], [/metal|iron|brass|gold|copper|steel/i, 0x7c7a74], [/cloth|fabric|banner|curtain|carpet|rug/i, 0x9c5f57],
   [/snow/i, 0xe9eef0], [/dirt|mud|ground|sand|soil|terrain/i, 0x9a8a6c], [/stone|rock|brick|cliff|cobble|plaster|wall/i, 0xb3ab9c]];
 const SOURDES = [0xb9b09f, 0xa79f90, 0xc2b8a3, 0x9f9a8d, 0xaea595, 0xb0a68f];
@@ -78,20 +78,32 @@ export const descriptions = new Map(); // chemin -> ce que le serveur sait du ma
 const manquants = new Set(); let rappel = () => {};
 /** Previent quand un materiau deja demande a l'affichage est enfin decrit. */
 export const quandDecrit = (f) => { rappel = f; };
-quandMatieres((l) => { let utile = false; for (const d of l) { descriptions.set(d.c, d); const r = attendus.get(d.c); if (r) { attendus.delete(d.c); for (const f of r) f(); } if (manquants.delete(d.c)) { texturees.delete(d.c); utile = true; } } if (utile) rappel(); });
+quandMatieres((l) => { let utile = false; for (const d of l) { descriptions.set(d.c, d); const r = attendus.get(d.c); if (r) { attendus.delete(d.c); for (const f of r) f(); } if (manquants.delete(d.c)) { texturees.delete(d.c); texturees.delete(`loin|${d.c}`); utile = true; } } if (utile) rappel(); });
 const attendus = new Map();
 /** Attend que ces materiaux soient decrits. */
 export function assurer(chemins) { annoncer(chemins); return Promise.all(chemins.filter((c) => !descriptions.has(c)).map((c) => new Promise((r) => { if (!attendus.has(c)) attendus.set(c, []); attendus.get(c).push(r); }))); }
 export const inconnu = (chemin) => !!chemin && !descriptions.has(chemin);
 
+// La carte lointaine s'efface la ou le detail est charge : des trous ronds, et un leger recul pour ne jamais passer devant lui.
+export const TROUS = 24;
+const trous = { value: Array.from({ length: TROUS }, () => new THREE.Vector3()) }, nbTrous = { value: 0 };
+export function percer(l) { l.forEach((v, i) => trous.value[i].copy(v)); nbTrous.value = l.length; }
+function eloigner(s) {
+  s.uniforms.trous = trous; s.uniforms.nbTrous = nbTrous;
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vSol;').replace('#include <project_vertex>', '#include <project_vertex>\nvec4 auSol = vec4( transformed, 1.0 );\n#ifdef USE_INSTANCING\nauSol = instanceMatrix * auSol;\n#endif\nvSol = ( modelMatrix * auSol ).xz;');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vSol; uniform vec3 trous[ ${TROUS} ]; uniform int nbTrous;`).replace('#include <logdepthbuf_fragment>', `#include <logdepthbuf_fragment>\nfor ( int i = 0; i < ${TROUS}; i ++ ) { if ( i >= nbTrous ) break; if ( distance( vSol, trous[ i ].xy ) < trous[ i ].z ) discard; }\n#ifdef USE_LOGDEPTHBUF\ngl_FragDepth += 0.0006;\n#endif`);
+}
+export const lointaine = (chemin) => texturee(chemin, 256, undefined, true);
+
 const texturees = new Map();
 /** Materiau texture. Il s'affiche en couleur simple tant que ses images arrivent. */
-export function texturee(chemin, q = qualite, prete) {
-  const cle = q === qualite ? chemin : `${q}|${chemin}`;
+export function texturee(chemin, q = qualite, prete, loin) {
+  const cle = loin ? `loin|${chemin}` : q === qualite ? chemin : `${q}|${chemin}`;
   if (texturees.has(cle)) { prete?.(texturees.get(cle).attente ?? null); return texturees.get(cle); }
   const d = descriptions.get(chemin), base = teinte(nomDe(chemin || 'pierre'));
   const m = new THREE.MeshLambertMaterial({ color: base, side: THREE.DoubleSide, wireframe: filaire });
   texturees.set(cle, m);
+  if (loin) { m.onBeforeCompile = eloigner; m.customProgramCacheKey = () => 'loin'; }
   if (!d) { if (chemin) manquants.add(chemin); return m; }
   if (d.fond === 'decal') { m.transparent = true; m.depthWrite = false; m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -4; m.opacity = 0; }
   else if (d.fond === 'transparent') { m.transparent = true; m.depthWrite = false; m.opacity = 0.5; }
@@ -99,7 +111,8 @@ export function texturee(chemin, q = qualite, prete) {
   if (!d.couleur && !d.opacite) { if (d.teinte) m.color.setRGB(...d.teinte); return m; }
   m.attente = (async () => {
     const separee = d.opacite && (d.opacite !== d.couleur || d.canal !== 'a');
-    const [couleur, masque] = await Promise.all([d.couleur ? texture(d.couleur, !d.motif, q) : null, separee ? texture(d.opacite, false, q) : null]);
+    const prendre = (c, enCouleur) => (loin ? insister(() => texture(c, enCouleur, q)) : texture(c, enCouleur, q));
+    const [couleur, masque] = await Promise.all([d.couleur ? prendre(d.couleur, !d.motif) : null, separee ? prendre(d.opacite, false) : null]);
     if (texturees.get(cle) !== m) return;
     m.map = couleur;
     const retouches = [];
@@ -115,8 +128,8 @@ export function texturee(chemin, q = qualite, prete) {
       retouches.push(['#include <alphamap_fragment>', `diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv ).${d.canal};`]);
     }
     if (retouches.length) {
-      m.onBeforeCompile = (s) => { for (const [a, b] of retouches) s.fragmentShader = s.fragmentShader.replace(a, b); };
-      const cle = retouches.map((r) => r[1]).join(); m.customProgramCacheKey = () => cle;
+      m.onBeforeCompile = (s) => { for (const [a, b] of retouches) s.fragmentShader = s.fragmentShader.replace(a, b); if (loin) eloigner(s); };
+      const cle = (loin ? 'loin' : '') + retouches.map((r) => r[1]).join(); m.customProgramCacheKey = () => cle;
     }
     if (d.fond === 'masque' && d.opacite) m.alphaTest = Math.max(0.05, d.seuil);
     if (d.fond === 'decal' || d.fond === 'transparent') m.opacity = d.opacite ? 1 : 0.5;

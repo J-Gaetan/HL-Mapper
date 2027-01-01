@@ -49,12 +49,13 @@ function poserGroupe(g, pose, taille) {
 
 /** Un objet recree (couche masquee puis reaffichee) reprend la place que sa scene lui donne. */
 function apresPose(id) {
-  if (!scenesPretes) return;
+  if (!scenesPretes) { apresPosePorte(id); return; }
   for (const s of SCENES.values()) for (const g of s.groupes) if (g.membres.some((m) => m.id === id)) {
     const { actuel, taille } = g;
     g.actuel = [0, 0, 0, 2, 2, 2, 2, 0, 0, 0]; g.taille = -1; // force la remise en place complete
     poserGroupe(g, actuel, taille);
   }
+  apresPosePorte(id);
 }
 
 // ---------------------------------------------------------------- elements vivants : personnages, creatures, lumieres, sons, effets
@@ -277,12 +278,13 @@ Events.on("zoneExited", (zone, entity, reason, entityId) => {
 });
 
 // Touche F : le client montre l'invite, le serveur verifie que le joueur est vraiment la.
-const touches = () => JSON.stringify([...SCENES.values()].filter((s) => s.declencheur?.type === "touche").map((s) => ({ nom: s.nom, texte: s.declencheur.texte, x: s.declencheur.x, y: s.declencheur.y, z: s.declencheur.z, rayon: s.declencheur.rayon })));
+const touches = () => JSON.stringify([...[...SCENES.values()].filter((s) => s.declencheur?.type === "touche").map((s) => ({ nom: s.nom, texte: s.declencheur.texte, x: s.declencheur.x, y: s.declencheur.y, z: s.declencheur.z, rayon: s.declencheur.rayon })), ...(typeof invitesPortes === "function" ? invitesPortes() : [])]);
 const abonnes = new Map(); // joueurs dont la page cliente est prete
 function annoncerTouches() { const t = touches(); for (const player of abonnes.values()) try { player.emit(`${NAME}:touches`, t); } catch { /* il vient de partir */ } }
-Events.onClient(`${NAME}:scenes`, (player) => { abonnes.set(player.id, player); player.emit(`${NAME}:touches`, touches()); });
+Events.onClient(`${NAME}:scenes`, (player) => { abonnes.set(player.id, player); player.emit(`${NAME}:touches`, touches()); if (typeof verrous !== "undefined" && verrous.length) player.emit(`${NAME}:verrous`, listeVerrous()); });
 Events.on("playerDisconnected", (player) => abonnes.delete(player.id));
 Events.onClient(`${NAME}:agir`, (player, nom) => {
+  if (String(nom).startsWith("porte:")) { const p = PORTES.get(String(nom).slice(6)); if (p) actionnerPorte(player, p); return; }
   const s = SCENES.get(plat(nom)), d = s?.declencheur, p = player.position;
   if (d?.type !== "touche" || s.minuterie || !p || Math.hypot(p.x - d.x, p.y - d.y, p.z - d.z) > d.rayon + 150) return;
   allerScene(s.nom, (s.courant + 1) % s.etats.length);

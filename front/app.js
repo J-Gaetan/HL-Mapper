@@ -4,6 +4,7 @@ import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-
 import { $, el, api, avis, essayer, lire, retenir, deballer, nomDe, nombre, pluriel, O, versScene, versJeu, matrice, depuisMatrice, angles, quaternion } from './commun.js';
 import * as M from './matieres.js';
 import { abandonner, annoncer, demander, enAttente, plusTard, quandActif } from './flux.js';
+import { creerMonde } from './monde.js';
 import Mouvement from '../src/web/ressource/server/mouvement.js';
 import { creerScenes } from './scenes.js';
 import { creerReperes } from './reperes.js';
@@ -12,6 +13,10 @@ import { creerFichiers } from './fichiers.js';
 import { creerVue } from './vue.js';
 import { creerVivants, formeDe, matiereDe } from './vivants.js';
 import { creerKits } from './kits.js';
+import { creerContour } from './contour.js';
+import { creerHitbox, estMur } from './hitbox.js';
+import { creerPortes } from './portes.js';
+import { bIcone, creerMenus, garnir, ouvrirMenu } from './menus.js';
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 // L'arbre qui accelere les clics ne se construit que pour les modeles reellement vises.
@@ -30,19 +35,19 @@ THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 
 // ---------------------------------------------------------------- scene
 
-const rendu = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, logarithmicDepthBuffer: true });
+const rendu = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
 rendu.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 M.preparer(rendu);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xc9d6da);
-scene.fog = new THREE.Fog(0xc9d6da, 150, 700);
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 3000);
+scene.background = new THREE.Color(0xb9ccd7);
+scene.fog = new THREE.Fog(0xb9ccd7, 700, 8000);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 15000);
 camera.rotation.order = 'YXZ';
 const soleil = new THREE.DirectionalLight(0xfff1da, 2.4);
 soleil.position.set(60, 100, 35);
 const ciel = new THREE.HemisphereLight(0xe8f1f5, 0x7d7361, 1.9);
 scene.add(ciel, soleil);
-const surligne = new THREE.MeshBasicMaterial({ color: 0x0fbf9f, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const contour = creerContour(rendu, camera);
 
 // ---------------------------------------------------------------- formes
 
@@ -93,12 +98,12 @@ const FAMILLES = [
   ['objets', 'Bâtiments et objets', true], ['vegetation', 'Végétation', true], ['roches', 'Rochers', true], ['terrain', 'Terrain', true],
   ['courbes', 'Chemins, clôtures, câbles', true], ['eau', 'Eau', true], ['decals', 'Taches et marques au sol', true], ['vivants', 'Tes personnages, lumières, sons…', true], ['aides', 'Aides invisibles en jeu', false],
 ];
-const CALQUES = [['collisions', 'Collisions (YBN)', false], ['limites', 'Limites des niveaux (IMAP)', false], ['fil', 'Fil de fer', false]];
+const CALQUES = [['monde', 'Carte complète au loin', true], ['collisions', 'Hitbox : tout ce qui bloque (YBN)', false], ['limites', 'Limites des niveaux (IMAP)', false], ['fil', 'Fil de fer', false]];
 const VUES = {
   'Solides + textures': { rendu: 'textures', solides: true, collisions: false, limites: false, fil: false },
   'Solides seuls': { rendu: 'couleurs', solides: true, collisions: false, limites: false, fil: false },
-  'Collisions seules': { solides: false, collisions: true, limites: false, fil: false },
-  'Solides + collisions': { solides: true, collisions: true, limites: false },
+  'Hitbox seules': { solides: false, collisions: true, limites: false, fil: false },
+  'Solides + hitbox': { solides: true, collisions: true, limites: false },
 };
 const voir = Object.fromEntries([...FAMILLES, ...CALQUES].map(([k, , v]) => [k, v]));
 voir.solides = true;
@@ -121,16 +126,30 @@ function habiller(im) {
     if (fond === 'rien') return M.vide;
     if (fond === 'decal') return voir.decals && r === 'textures' ? M.texturee(chemin) : M.vide;
     if (r === 'niveaux') return M.matiereNiveau(u.n);
-    if (u.g === 'terrain') return M.neutre;
+    if (u.g === 'terrain') return r === 'textures' && u.sol ? solDe(im) : M.neutre;
     if (r === 'textures') return M.texturee(chemin);
     return fond === 'transparent' ? M.verre : M.neutre;
   });
   if (im.material.includes(M.neutre)) colorier(u.f);
 }
-M.quandDecrit(() => plusTard(() => { for (const im of tousLots()) if (im.userData.incomplet) habiller(im); }));
+/** Le sol, avec l'image que le jeu a peinte pour sa copie lointaine. En vert uni tant qu'elle n'est pas la. */
+function solDe(im) {
+  const u = im.userData, g = im.geometry; if (u.peint) return M.texturee(u.peint, Math.max(1024, +$('qtex').value));
+  if (u.peint === undefined && carte === 'Overland') {
+    u.peint = null; const c = g.boundingSphere.center.clone().applyMatrix4(im.matrix), ox = O.x, oy = O.y;
+    monde.solPeint(ox + c.x * 100, oy + c.z * 100).then((s) => {
+      if (!s || !im.parent) return;
+      const p = g.attributes.position, uv = new Float32Array(p.count * 2), v = new THREE.Vector3();
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(im.matrix); const X = ox + v.x * 100, Y = oy + v.z * 100; uv[i * 2] = s.u[0] * X + s.u[1] * Y + s.u[2]; uv[i * 2 + 1] = s.v[0] * X + s.v[1] * Y + s.v[2]; }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); u.peint = s.matiere; habiller(im); actif(300);
+    }).catch(() => {});
+  }
+  return M.neutre;
+}
+M.quandDecrit(() => plusTard(() => { monde.completer(); for (const im of tousLots()) if (im.userData.incomplet) habiller(im); }));
 const lireHabits = (h) => new Map((h || '').split('|').filter(Boolean).map((x) => { const i = x.indexOf('='); return [+x.slice(0, i), x.slice(i + 1)]; }));
 function* tousLots() { for (const l of lots) yield* l.groupe.children; for (const p of poses.values()) if (p.im) yield p.im; }
-function montrer(im) { im.visible = voir.solides && familleVisible(im.userData.g, im.userData.n); jumeler(im); }
+function montrer(im) { im.visible = voir.solides && !im.userData.petit && familleVisible(im.userData.g, im.userData.n); jumeler(im); }
 
 /** Les collisions partagent les positions du modele : deplacer l'un deplace l'autre. */
 function jumeler(im) {
@@ -155,10 +174,12 @@ function appliquerAffichage(rhabiller) {
   for (const m of [M.collisionSimple, M.collisionPrecise]) { m.opacity = voir.solides ? 0.45 : 1; m.transparent = voir.solides; m.needsUpdate = true; }
   M.mettreEnFil(voir.fil);
   regard2.eclairer();
-  limites(); reperes.dessiner();
+  limites(); reperes.dessiner(); hitbox.dessiner(voir.collisions); $('hitbox').classList.toggle('actif', voir.collisions); $('hitbox').setAttribute('aria-pressed', voir.collisions); if (rhabiller) monde.rhabiller(); monde.suivre(lots, lointainVisible());
   retenir('atelier-affichage', JSON.stringify({ ...voir, rendu: $('rendu').value }));
   $('isole').style.display = isole ? 'flex' : 'none'; if (isole) $('isole').firstChild.textContent = `Affiché seul : ${isole.nom}`;
 }
+function basculer(k, v = !voir[k]) { voir[k] = v; if (cochees[k]) cochees[k].checked = v; appliquerAffichage(k === 'decals'); if (!v) nettoyerChoix(); }
+function montrerHitbox() { basculer('collisions'); avis(voir.collisions ? 'Hitbox : orange et rouge, les collisions des objets ; violet, les murs invisibles du jeu. Clique dessus pour les masquer.' : 'Hitbox cachées.'); }
 function limites() {
   for (const o of calqueLimites.children) { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); }
   calqueLimites.clear();
@@ -178,6 +199,11 @@ function etiquette(texte, couleur) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, fog: false, sizeAttenuation: false })); s.scale.set(c.width / 900, 40 / 900, 1); s.raycast = () => {};
   return s;
 }
+
+// ---------------------------------------------------------------- carte complete, au loin
+
+const monde = creerMonde({ scene, camera, forme, actif: (ms) => actif(ms) });
+const lointainVisible = () => voir.monde !== false && !isole && carte === 'Overland' && voir.solides;
 
 // ---------------------------------------------------------------- zones chargees
 
@@ -208,14 +234,17 @@ function affiner(force) {
   if (!force && camera.position.distanceTo(dernierPoint) < 1.5) return;
   dernierPoint.copy(camera.position);
   if (reperes.visibles.size) reperes.dessiner();
-  regard2.allumer();
+  regard2.allumer(); monde.suivre(lots, lointainVisible());
   const { x, y, z } = camera.position, l = [];
   for (const lot of lots) for (const im of lot.groupe.children) {
     const u = im.userData;
-    if (!u.modele || !im.isInstancedMesh || u.f.dn < 2) continue;
+    if (!u.modele || !im.isInstancedMesh) continue;
     const a = im.instanceMatrix.array, c = u.f.geo.boundingSphere, r = c.radius * u.echelle;
     let mieux = 1e12; for (let i = 12; i < a.length; i += 16) { const d = (a[i] - x) ** 2 + (a[i + 1] - y) ** 2 + (a[i + 2] - z) ** 2; if (d < mieux) mieux = d; }
-    const loin = Math.sqrt(mieux), d = Math.min(detailVoulu(r + c.center.length() * u.echelle * 0.5, loin, u.d), u.f.dn - 1);
+    const loin = Math.sqrt(mieux), petit = r < (loin - r) * (u.petit ? 0.0032 : 0.0026); // moins de quatre pixels : inutile de le dessiner
+    if (petit !== !!u.petit) { u.petit = petit; montrer(im); actif(200); }
+    if (u.f.dn < 2) continue;
+    const d = Math.min(detailVoulu(r + c.center.length() * u.echelle * 0.5, loin, u.d), u.f.dn - 1);
     if (d !== (u.vers ?? u.d)) { u.vers = d; l.push([loin, im, d]); }
   }
   for (const [, im, d] of l.sort((p, q) => p[0] - q[0])) {
@@ -250,6 +279,7 @@ async function lireZone(demande, aller) {
     for (const n of z.niveaux) if (!niveaux.has(n.chemin)) { niveaux.set(n.chemin, n); if (n.role === 'saisons') caches.add(n.chemin); }
     const lot = { reperes: z.reperes.map((r) => ({ ...r, n: chemins[r.n] })), x: demande.x ?? dernier.x, y: demande.y ?? dernier.y, rayon: demande.rayon ?? 0, groupe: new THREE.Group(), cles: new Set(), uniques: [], chemins };
     lots.push(lot); scene.add(lot.groupe);
+    if (lointainVisible()) essayer(monde.ouvrir)().then(() => monde.suivre(enCours ? lots.filter((l) => l !== lot) : lots, lointainVisible()));
 
     const parLot = new Map(), neufs = new Set();
     for (const o of [...z.objets, ...z.decor]) if (!index.has(o.c)) { neufs.add(o.c); lot.cles.add(o.c); index.set(o.c, { refs: [], info: null, n: chemins[o.n], g: o.g }); }
@@ -298,7 +328,7 @@ async function lireZone(demande, aller) {
       q.userData = { sol: true, id: u.id, nom: u.nom, t: u.t, g: u.g, n: chemins[u.n], b: true, sections: f.sections, f, habits: new Map() };
       lot.groupe.add(q); q.updateMatrixWorld(true); habiller(q); montrer(q);
     }]);
-    reperes.dessiner();
+    reperes.dessiner(); hitbox.dessiner(voir.collisions);
     await Promise.all(taches.sort((a, b) => a[0] - b[0]).map(([, f]) => f().catch(echec).finally(suivi)));
     if (demande.niveaux && encore()) for (const c of chemins) complets.add(c);
     if (rates) avis(`${rates} modèles sur ${total} n'ont pas pu être lus (détails dans journal.txt).`, rates > total / 4);
@@ -313,13 +343,14 @@ function oublier(lot) {
   scene.remove(lot.groupe);
   for (const im of lot.groupe.children) jeter(im);
   for (const c of lot.cles) index.delete(c);
-  if (!lots.length) reperes.dessiner();
+  if (!lots.length) { reperes.dessiner(); hitbox.dessiner(voir.collisions); }
   for (const c of lot.chemins) complets.delete(c);
   lots.splice(lots.indexOf(lot), 1);
 }
 /** Rend la memoire des modeles et textures que plus rien n'affiche, les plus anciens d'abord : revenir sur ses pas reste immediat. */
 function menage(places = 4000, textures) {
   const geos = new Set(), mats = new Set();
+  for (const im of monde.images()) { geos.add(im.geometry); for (const m of [im.material].flat()) mats.add(m); }
   for (const im of tousLots()) { geos.add(im.geometry); if (im.userData.jumeau) geos.add(im.userData.jumeau.geometry); for (const m of [im.material].flat()) mats.add(m); }
   for (const [k, p] of formes) { if (formes.size <= places) break; if (p.f && !geos.has(p.f.geo)) { if (p.f.geo) { p.f.geo.boundsTree = null; p.f.geo.dispose(); } formes.delete(k); } }
   M.menage(mats, textures);
@@ -356,9 +387,9 @@ let choix = [];
 const passe = [], futur = [];
 let projet = null, aGarder;
 
-const copie = (e) => (e ? { ...e, ...(e.vif ? { vif: structuredClone(e.vif) } : {}), t: [...e.t], t0: e.t0 && [...e.t0], pieces: e.pieces?.map((p) => ({ ...p, t: [...p.t] })) } : null);
+const copie = (e) => (e ? { ...e, ...(e.vif ? { vif: structuredClone(e.vif) } : {}), ...(e.porte ? { porte: { ...e.porte } } : {}), ...(e.plus ? { plus: { ...e.plus } } : {}), ...(e.verrou ? { verrou: { ...e.verrou } } : {}), t: [...e.t], t0: e.t0 && [...e.t0], pieces: e.pieces?.map((p) => ({ ...p, t: [...p.t] })) } : null);
 const bouge = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > (i < 3 ? 0.05 : 1e-5));
-const change = (e) => !e.cle || e.masque || (e.habits0 !== undefined && e.habits !== e.habits0) || !e.collision || bouge(e.t, e.t0) || !!e.pieces?.some((p) => p.t0 && bouge(p.t, p.t0)) || !!e.partiel;
+const change = (e) => !e.cle || e.masque || (e.habits0 !== undefined && e.habits !== e.habits0) || !e.collision || bouge(e.t, e.t0) || !!e.pieces?.some((p) => p.t0 && bouge(p.t, p.t0)) || !!e.partiel || !!e.verrou;
 function fiche(id) {
   return modifs.get(id) ?? natif(id);
 }
@@ -464,7 +495,7 @@ const annuler = () => rejouer(passe, futur, 'avant'), refaire = () => rejouer(fu
 function rafraichir(sansGarder) {
   reposer();
   $('annuler').disabled = !passe.length; $('refaire').disabled = !futur.length;
-  souligner(); inspecteur(); listeModifs(); viv.dessiner(); regard2.allumer();
+  souligner(); inspecteur(); listeModifs(); viv.dessiner(); regard2.allumer(); if (voir.collisions) hitbox.dessiner(true);
   if (!sansGarder) aEnregistrer();
 }
 // Tout est garde, meme sans nom : tant que la carte n'en a pas, elle vit dans le brouillon.
@@ -483,12 +514,14 @@ const garder = essayer(async () => {
   if (projet === nom && !aGarder) $('etatprojet').textContent = nom === BROUILLON ? 'Brouillon enregistré tout seul' : `${nom} : enregistré`;
 });
 addEventListener('visibilitychange', () => { if (document.hidden && aGarder) garder(); });
+addEventListener('beforeunload', (e) => { if (aGarder) { garder(); e.preventDefault(); } }); // le temps d'enregistrer avant de fermer
 
 // ---------------------------------------------------------------- selection
 
 const pivot = new THREE.Object3D(); scene.add(pivot);
 const poignee = new TransformControls(camera, $('c')); poignee.setSize(0.9); scene.add(poignee.getHelper());
-const lueur = new THREE.Group(); lueur.matrixAutoUpdate = false; scene.add(lueur);
+poignee.getHelper().traverse((o) => { const c = o.material?.color, v = { ff0000: 0xe5574c, '00ff00': 0x5293ee, '0000ff': 0x62b25c }[c?.getHexString()]; if (v) c.set(v); }); // en jeu, c'est Z qui monte : le bleu est vertical
+const lueur = new THREE.Group(); lueur.matrixAutoUpdate = false; contour.objets.add(lueur);
 let choisis = new Set(), mode = 'translate', depart = null;
 
 /** Toutes les copies affichees d'un objet : { geo, mat }. */
@@ -501,7 +534,7 @@ function souligner() {
   lueur.clear(); lueur.matrix.identity(); lueur.matrixWorldNeedsUpdate = true;
   const par = new Map();
   for (const id of choix) for (const a of affichees(id)) if (familleVisible(a.u.g, a.u.n)) { if (!par.has(a.geo)) par.set(a.geo, []); par.get(a.geo).push(a.mat); }
-  for (const [geo, l] of par) { const s = new THREE.InstancedMesh(geo, surligne, l.length); l.forEach((m, i) => s.setMatrixAt(i, m)); s.raycast = () => {}; s.frustumCulled = false; lueur.add(s); }
+  for (const [geo, l] of par) { const s = new THREE.InstancedMesh(geo, contour.blanc, l.length); l.forEach((m, i) => s.setMatrixAt(i, m)); s.raycast = () => {}; s.frustumCulled = false; lueur.add(s); }
 }
 function boiteDe(ids) {
   const b = new THREE.Box3(), c = new THREE.Box3();
@@ -517,12 +550,14 @@ function choisir(ids) {
   if (choix.length && choix.every(mobile)) placerPivot(); else poignee.detach();
   souligner(); inspecteur(); listeModifs(); viv.dessiner();
 }
+/** Les poignees se posent sur l'objet, ou au pied de l'ensemble. En local, un ensemble prend l'orientation du dernier objet choisi. */
 function placerPivot() {
-  if (viv.trace) return; // on dessine un trajet : les fleches generaient
+  if (viv.trace || mode === 'select') { poignee.detach(); return; } // on dessine un trajet, ou on ne fait que choisir : les fleches generaient
   if (choix.length === 1) { const [p, q] = versScene(fiche(choix[0]).t); pivot.position.copy(p); pivot.quaternion.copy(q); } else {
     const b = boiteDe(choix);
     if (b.isEmpty()) for (const id of choix) b.expandByPoint(versScene(fiche(id).t)[0]);
-    b.getCenter(pivot.position); pivot.position.y = b.min.y; pivot.quaternion.identity(); // au pied de l'ensemble
+    b.getCenter(pivot.position); pivot.position.y = b.min.y;
+    if (axes === 'local' && mode !== 'scale') pivot.quaternion.copy(versScene(fiche(choix.at(-1)).t)[1]); else pivot.quaternion.identity(); // un ensemble s'agrandit suivant le monde, sinon ses objets se deformeraient
   }
   pivot.scale.set(1, 1, 1); pivot.updateMatrixWorld(); poignee.attach(pivot);
 }
@@ -535,10 +570,10 @@ poignee.addEventListener('dragging-changed', ({ value }) => {
     sc.arreter(true);
     if (touches.has('ShiftLeft') || touches.has('ShiftRight')) { const l = choix.filter(mobile).map((id) => copie(fiche(id))); if (l.length) { ajouter(l); avis(`Copie${l.length > 1 ? 's' : ''} : l'original reste en place.`); } } // Maj + glisser : on deplace une copie
     pivot.updateMatrixWorld();
-    depart = { inverse: pivot.matrixWorld.clone().invert(), avant: choix.map((id) => [id, copie(modifs.get(id))]), m: choix.map((id) => [id, bases(fiche(id))]) };
+    depart = { p: pivot.position.clone(), q: pivot.quaternion.clone(), inverse: pivot.matrixWorld.clone().invert(), avant: choix.map((id) => [id, copie(modifs.get(id))]), m: choix.map((id) => [id, bases(fiche(id))]) };
     for (const id of choix) if (!modifs.has(id)) { modifs.set(id, fiche(id)); instances(id, false); poser(id); }
     reposer();
-  } else if (depart) { const { avant } = depart; depart = null; valider(avant); if (choix.length) placerPivot(); }
+  } else if (depart) { const { avant } = depart; depart = null; $('cote-geste').hidden = true; valider(avant); if (choix.length) placerPivot(); }
 });
 poignee.addEventListener('objectChange', () => {
   if (!depart) return;
@@ -549,31 +584,53 @@ poignee.addEventListener('objectChange', () => {
     for (const [k, x] of posesDe.get(id) ?? []) { const p = poses.get(k), e = p?.elements.get(x); if (p?.im && e?.i !== undefined) { p.im.setMatrixAt(e.i, matrice(e.ou.t)); touches.add(p.im); } }
   }
   for (const im of touches) im.instanceMatrix.needsUpdate = true;
-  lueur.matrix.copy(d); lueur.matrixWorldNeedsUpdate = true;
+  lueur.matrix.copy(d); lueur.matrixWorldNeedsUpdate = true; direGeste();
   if (depart.m.some(([id]) => modifs.get(id).vif)) { viv.dessiner(); regard2.allumer(); }
   valeurs();
 });
-let axes = 'world';
-function outil(m) {
-  mode = m; poignee.setMode(m); poignee.setSpace(m === 'translate' ? axes : 'local');
-  document.querySelectorAll('#outils [data-m]').forEach((b) => b.classList.toggle('actif', b.dataset.m === m));
+let axes = lire('atelier-axes', 'world') === 'local' ? 'local' : 'world';
+const GESTES = { X: ['X', 'var(--ax)'], Y: ['Z', 'var(--az)'], Z: ['Y', 'var(--ay)'] }; // axe de la scene -> axe du jeu
+/** De combien on vient de deplacer, tourner ou agrandir, a cote des poignees. */
+function direGeste() {
+  const B = $('cote-geste'), l = ['X', 'Z', 'Y'].filter((a) => poignee.axis?.includes(a)); B.textContent = '';
+  const fr = (v, n) => v.toLocaleString('fr', { minimumFractionDigits: n, maximumFractionDigits: n }), v = new THREE.Vector3();
+  if (mode === 'translate') { v.copy(pivot.position).sub(depart.p); if (axes === 'local') v.applyQuaternion(depart.q.clone().invert()); }
+  for (const a of l) {
+    const k = a.toLowerCase(), t = mode === 'translate' ? `${fr(v[k] * 100, 1)} cm` : mode === 'rotate' ? `${fr((a === 'Y' ? -1 : 1) * poignee.rotationAngle * 180 / Math.PI, 1)}°` : `× ${fr(pivot.scale[k], 2)}`;
+    const i = el('i', { textContent: GESTES[a][0] }); i.style.setProperty('--c', GESTES[a][1]); B.append(el('span', {}, i, t));
+  }
+  v.copy(pivot.position).project(camera); B.hidden = !l.length || v.z > 1;
+  B.style.left = `${Math.min(c3.clientWidth - 190, (v.x + 1) / 2 * c3.clientWidth)}px`; B.style.top = `${Math.max(16, (1 - v.y) / 2 * c3.clientHeight)}px`;
 }
-function basculerAxes() { axes = axes === 'world' ? 'local' : 'world'; $('axes').classList.toggle('actif', axes === 'local'); outil(mode); actif(300); }
-function aimant() {
-  const on = $('aimant').classList.toggle('actif');
-  poignee.setTranslationSnap(on ? 0.25 : null); poignee.setRotationSnap(on ? Math.PI / 12 : null); poignee.setScaleSnap(on ? 0.1 : null);
+function outil(m) {
+  if (depart) return;
+  mode = m; if (m !== 'select') { poignee.setMode(m); poignee.setSpace(m === 'scale' ? 'local' : axes); }
+  document.querySelectorAll('#barre [data-m]').forEach((b) => b.classList.toggle('actif', b.dataset.m === m));
+  if (choix.length && choix.every(mobile)) placerPivot();
+  actif(300);
+}
+/** Global : les fleches suivent le monde. Local : elles suivent l'objet. */
+function regler(a) {
+  if (depart) return;
+  axes = a; retenir('atelier-axes', a); document.querySelectorAll('#axes [data-axes]').forEach((b) => { b.classList.toggle('actif', b.dataset.axes === a); b.setAttribute('aria-pressed', b.dataset.axes === a); }); outil(mode);
+}
+const basculerAxes = () => { regler(axes === 'world' ? 'local' : 'world'); avis(axes === 'world' ? "Poignées en global : elles suivent les axes du monde." : "Poignées en local : elles suivent les axes de l'objet."); };
+const PAS = [[0.01, 1], [0.05, 5], [0.1, 15], [0.25, 15], [0.5, 45], [1, 90]];
+function aimanter(on = !$('aimant').classList.contains('actif')) {
+  const [cm, deg] = PAS[+$('pas').value]; $('aimant').classList.toggle('actif', on); $('aimant').setAttribute('aria-pressed', on);
+  poignee.setTranslationSnap(on ? cm : null); poignee.setRotationSnap(on ? deg * Math.PI / 180 : null); poignee.setScaleSnap(on ? 0.1 : null);
 }
 
 const rayon3 = new THREE.Raycaster();
 /** Touche quelque chose d'invisible : matiere vide, ou objet deplace dont on vise l'ancienne place. */
 function horsJeu(i) {
   const u = i.object.userData, m = Array.isArray(i.object.material) ? i.object.material[i.face?.materialIndex ?? 0] : i.object.material;
-  return m === M.vide || (i.object.isInstancedMesh && modifs.has(u.cles[i.instanceId]) && !posesIm(i.object));
+  return (m === M.vide && !(voir.collisions && u.g === 'aides')) || (i.object.isInstancedMesh && modifs.has(u.cles[i.instanceId]) && !posesIm(i.object));
 }
 function viser(x, y, sauf) {
   rayon3.setFromCamera(new THREE.Vector2(x, y), camera);
   const cibles = [];
-  for (const im of tousLots()) if (im.visible) cibles.push(im);
+  for (const im of tousLots()) if (im.visible || (voir.collisions && im.userData.g === 'aides' && im.userData.b && niveauVisible(im.userData.n))) cibles.push(im); // un mur de verre se prend par sa hitbox
   const h = rayon3.intersectObjects(cibles, false).find((i) => !horsJeu(i) && (!sauf || !sauf(i)) && (regard2.coupe === null || i.point.y <= regard2.coupe));
   if (!h) return null;
   return { point: h.point, id: h.object.isInstancedMesh ? h.object.userData.cles[h.instanceId] : null };
@@ -653,7 +710,7 @@ function supprimer() {
 }
 const neuf = () => 'n' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 5);
 function ajouter(liste) { // liste de fiches sans identifiant
-  const cree = liste.map((e) => ({ ...copie(e), id: neuf(), cle: null, t0: null, masque: false, partiel: undefined, pieces: e.pieces?.map((p) => ({ ...p, t0: undefined })) }));
+  const cree = liste.map((e) => ({ ...copie(e), id: neuf(), cle: null, t0: null, masque: false, partiel: undefined, verrou: undefined, pieces: e.pieces?.map((p) => ({ ...p, t0: undefined })) }));
   modifier(cree.map((e) => e.id), () => { for (const e of cree) modifs.set(e.id, e); });
   choisir(cree.map((e) => e.id));
 }
@@ -690,35 +747,38 @@ function valeurs() {
   const e = fiche(choix[0]), v = [...e.t.slice(0, 3), ...angles(e.t), ...e.t.slice(7)];
   champs.forEach((c, i) => { if (document.activeElement !== c) c.value = +v[i].toFixed(i < 6 ? 2 : 4); });
 }
+const AXES3 = { X: 'var(--ax)', Y: 'var(--ay)', Z: 'var(--az)', Pitch: 'var(--ay)', Yaw: 'var(--az)', Roll: 'var(--ax)' };
 function inspecteur() {
+  const prendreLarge = () => {
+    const dans = new Set(choix.map((id) => modifs.get(id)?.n ?? index.get(id)?.n).filter(Boolean)), n = dans.size === 1 ? niveaux.get([...dans][0]) : null;
+    const groupe = el('div', { className: 'bloc' }, el('span', { textContent: 'Prendre plus large' }));
+    const large = (texte, portee) => { const b = el('button', { className: 'ligne', title: texte }, el('span', { textContent: texte })); b.onclick = essayer(async () => choisir(await etendre(choix[0], portee))); groupe.append(b); };
+    if (n) { if (choix.length === 1) { large('Ce qui se touche', 'bloc'); large('Tous les mêmes modèles', 'modele'); } large(`Niveau ${propre(n.nom)}`, 'niveau'); if (niveauxDuLieu(n.lieu).length > 1) large(`Lieu entier : ${propre(n.lieu)}`, 'lieu'); D.append(groupe); }
+    D.append(rang(tousMobiles && bouton('Enregistrer comme kit', () => kits.enregistrer(choix), 'Pour reposer ce groupe ailleurs, dans toutes tes cartes'), bouton('Exporter la sélection', () => exporter('selection')), n && bouton('Voir seul', () => isoler(propre(n.lieu), niveauxDuLieu(n.lieu)), 'Cache tout sauf ce lieu')));
+    if (choix.some((id) => fiche(id).pieces && !fiche(id).vif)) D.append(el('p', { className: 'petit', textContent: "Contient des objets composés : tous leurs modèles suivent, mais pas leurs lumières, sons ou animations." }));
+    const aides = aidesAutour();
+    if (aides.length) D.append(el('p', { className: 'petit', textContent: `${pluriel(aides.length, 'aide')} invisible${aides.length > 1 ? 's' : ''} du jeu (murs de collision cachés) au même endroit : elles ne suivent pas.` }), rang(bouton('Les masquer aussi', () => modifier(aides, () => { for (const id of aides) modifs.set(id, { ...copie(fiche(id)), masque: true }); }))));
+  };
   const D = $('droite'); D.textContent = ''; champs = [];
   if (reperes.choisi) { inspecterRepere(D); return; }
-  if (!choix.length) { D.append(el('h2', { textContent: 'Rien de sélectionné' }), el('p', { className: 'petit', textContent: "Clique sur un objet, ou trace un cadre avec le clic gauche. Le premier menu au-dessus de la vue choisit ce qu'un clic prend : un objet, un bâtiment, un niveau entier." })); return; }
+  if (!choix.length) { D.append(el('h3', { textContent: 'Propriétés' }), el('p', { className: 'petit', textContent: "Rien de sélectionné. Clique sur un objet, ou trace un cadre avec le clic gauche. Le menu en haut à gauche de la vue choisit ce qu'un clic prend : un objet, un bâtiment, un niveau entier." })); return; }
   const bouton = (t, f, titre) => el('button', { textContent: t, onclick: f, title: titre || '' });
   const rang = (...l) => el('div', { className: 'rang' }, ...l.filter(Boolean));
   const tousMobiles = choix.every(mobile), premiere = fiche(choix[0]);
   const modifies = choix.filter((id) => modifs.get(id)?.cle);
-  const actions = rang(bouton('Centrer', centrer), tousMobiles && bouton('Dupliquer', dupliquer), bouton(choix.every((id) => (modifs.get(id) ?? { cle: 1 }).cle) ? 'Masquer' : 'Supprimer', supprimer),
-    modifies.length > 0 && bouton("Remettre d'origine", () => { modifier(modifies, () => modifies.forEach((id) => modifs.delete(id))); choisir(choix); }));
+  const actions = rang(bIcone('cible', 'Centrer la vue dessus (F)', centrer), tousMobiles && bIcone('double', 'Dupliquer (Ctrl+D)', dupliquer), tousMobiles && bIcone('sol', 'Poser au sol (G)', poserAuSol), bIcone('corbeille', choix.every((id) => (modifs.get(id) ?? { cle: 1 }).cle) ? 'Masquer (Suppr)' : 'Supprimer (Suppr)', supprimer),
+    modifies.length > 0 && bIcone('origine', "Remettre d'origine", () => { modifier(modifies, () => modifies.forEach((id) => modifs.delete(id))); choisir(choix); }));
   const vifs = choix.some((id) => modifs.get(id)?.vif);
-  if (tousMobiles && !vifs) actions.append(bouton('Remplacer par…', debuterRemplacement, 'Choisir un autre modèle dans la bibliothèque, posé au même endroit'));
+  if (tousMobiles && !vifs) actions.append(bIcone('echange', 'Remplacer par un autre modèle, posé au même endroit', debuterRemplacement));
   D.append(el('h2', { textContent: choix.length > 1 ? `${nombre(choix.length)} objets sélectionnés` : premiere.nom }), actions, ...sc.inspecteur(choix));
 
-  const dans = new Set(choix.map((id) => modifs.get(id)?.n ?? index.get(id)?.n).filter(Boolean)), n = dans.size === 1 ? niveaux.get([...dans][0]) : null;
-  const groupe = el('div', { className: 'bloc' }, el('span', { textContent: 'Prendre plus large' }));
-  const large = (texte, portee) => { const b = el('button', { className: 'ligne', title: texte }, el('span', { textContent: texte })); b.onclick = essayer(async () => choisir(await etendre(choix[0], portee))); groupe.append(b); };
-  if (n) { if (choix.length === 1) { large('Ce qui se touche', 'bloc'); large('Tous les mêmes modèles', 'modele'); } large(`Niveau ${propre(n.nom)}`, 'niveau'); if (niveauxDuLieu(n.lieu).length > 1) large(`Lieu entier : ${propre(n.lieu)}`, 'lieu'); D.append(groupe); }
-  D.append(rang(tousMobiles && bouton('Enregistrer comme kit', () => kits.enregistrer(choix), 'Pour reposer ce groupe ailleurs, dans toutes tes cartes'), bouton('Exporter la sélection', () => exporter('selection')), n && bouton('Voir seul', () => isoler(propre(n.lieu), niveauxDuLieu(n.lieu)), 'Cache tout sauf ce lieu')));
-  if (choix.some((id) => fiche(id).pieces && !fiche(id).vif)) D.append(el('p', { className: 'petit', textContent: "Contient des objets composés : tous leurs modèles suivent, mais pas leurs lumières, sons ou animations." }));
-  const aides = aidesAutour();
-  if (aides.length) D.append(el('p', { className: 'petit', textContent: `${pluriel(aides.length, 'aide')} invisible${aides.length > 1 ? 's' : ''} du jeu (murs de collision cachés) au même endroit : elles ne suivent pas.` }), rang(bouton('Les masquer aussi', () => modifier(aides, () => { for (const id of aides) modifs.set(id, { ...copie(fiche(id)), masque: true }); }))));
-  if (choix.length > 1) return;
+  if (choix.length > 1) { prendreLarge(); return; }
 
   const e = premiere;
   if (tousMobiles) {
     const g3 = (titre, noms, dep) => {
       const g = el('div', { className: 'g3' });
-      noms.forEach((nom, i) => { const c = el('input', { type: 'number', step: 'any', ariaLabel: `${titre} ${nom}`, title: nom }); c.onchange = () => saisir(dep + i, c); g.append(c); champs.push(c); });
+      noms.forEach((nom, i) => { const c = el('input', { type: 'number', step: 'any', ariaLabel: `${titre} ${nom}`, title: nom }), B = el('span', { className: 'axe' }, c); B.style.setProperty('--c', AXES3[nom]); c.onchange = () => saisir(dep + i, c); g.append(B); champs.push(c); });
       return el('div', { className: 'bloc' }, el('span', { textContent: titre }), g);
     };
     D.append(g3('Position du jeu (cm)', ['X', 'Y', 'Z'], 0), g3('Rotation (degrés)', ['Pitch', 'Yaw', 'Roll'], 3));
@@ -726,16 +786,37 @@ function inspecteur() {
     if (e.vif) viv.inspecteur(D, e);
     const col = el('input', { type: 'checkbox', checked: e.collision });
     col.onchange = () => editer((f) => { f.collision = col.checked; });
-    if (!e.vif) D.append(el('label', { className: 'c' }, col, el('span', { textContent: 'Bloque les joueurs' })));
+    if (!e.vif) D.append(el('label', { className: 'c', title: 'Décoché, les joueurs passent au travers' }, col, el('span', { textContent: 'Solide (bloque les joueurs)' })));
+    if (portes.ressemble(e)) D.append(...portes.inspecteur(e));
     if (modifs.has(e.id)) { const c = el('input', { value: e.couche, maxLength: 40 }); c.onchange = () => editer((f) => { f.couche = c.value.trim() || 'Base'; }); D.append(el('label', {}, el('span', { textContent: 'Couche' }), c)); }
+    if (!e.vif && !portes.aSaPlace(e)) D.append(enPlus(e));
   }
   const info = (t, v) => v && D.append(el('div', { className: 'bloc' }, el('span', { textContent: t }), el('p', { className: 'petit', textContent: v })));
-  if (e.vif) { D.append(rang(bouton('Copier la position', () => copierTexte(e.t.slice(0, 3).map((v) => v.toFixed(1)).join(', '))))); valeurs(); return; }
+  if (e.vif) { prendreLarge(); D.append(rang(bouton('Copier la position', () => copierTexte(e.t.slice(0, 3).map((v) => v.toFixed(1)).join(', '))))); valeurs(); return; }
+  prendreLarge();
   const principal = e.modele || e.pieces?.[0]?.modele;
   if (principal) D.append(rang(bouton('Où ailleurs ?', () => ouTrouver(principal), 'Tous les endroits du monde où ce modèle est posé'), bouton('Fichier', () => fichiers.ouvrir(principal), "Ouvrir dans l'explorateur"), bouton('Copier la position', () => copierTexte(e.t.slice(0, 3).map((v) => v.toFixed(1)).join(', ')))));
   if (e.modele) matieresDe(D, e);
   info('Modèle', e.modele || e.pieces?.map((p) => nomDe(p.modele)).join(', ')); info('Niveau (IMAP)', niveaux.get(e.n)?.nom); info('Type', e.classe); info('Identifiant', e.cle);
   valeurs();
+}
+let plusOuvert = false;
+/** Reglages de jeu d'un objet que la ressource place elle-meme. */
+function enPlus(e) {
+  const p = e.plus ?? {}, ecrire = (k, v) => editer((f) => { const n = { ...f.plus }; if (v === '' || v === null || v === false) delete n[k]; else n[k] = v; if (Object.keys(n).length) f.plus = n; else delete f.plus; });
+  const boite = (t, c, titre) => el('label', { title: titre || '' }, el('span', { textContent: t }), c), dit = (t) => el('p', { className: 'petit', textContent: t });
+  const texte = (t, k, o = {}, titre) => { const c = el('input', { value: p[k] ?? '', spellcheck: false, ...o }); c.onchange = () => { const v = c.value.trim(); if (v && o.pattern && !new RegExp(`^(?:${o.pattern})$`).test(v)) { avis(o.title, true); return; } ecrire(k, v); }; return boite(t, c, titre); };
+  const nb = (t, k, min, max, vide) => { const c = el('input', { type: 'number', min, max, value: p[k] ?? '', placeholder: vide }); c.onchange = () => { const v = parseFloat(c.value); ecrire(k, Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : ''); }; return boite(t, c); };
+  const chemin = { pattern: '/[A-Za-z0-9_]+(/[^/.\\s]+)+\\.[^/.\\s]+', title: 'Il faut le chemin complet, /Game/…/Nom.Nom : le bouton « Copier son chemin » de la bibliothèque le donne.', placeholder: 'aucun' };
+  const phys = el('input', { type: 'checkbox', checked: !!p.physique }); phys.onchange = () => ecrire('physique', phys.checked);
+  const D = el('details', { className: 'plus', open: plusOuvert }, el('summary', { textContent: 'Plus' }), el('div', {},
+    portes.ressemble(e) ? '' : el('div', { className: 'bloc' }, ...portes.inspecteur(e)),
+    e.modele ? el('label', { className: 'c', title: 'Il tombe, roule, et les joueurs peuvent le pousser ou le lancer' }, phys, el('span', { textContent: 'Libre : tombe et se pousse' })) : '',
+    texte('Invite affichée de près', 'invite', { maxLength: 80, placeholder: 'aucune' }, "Une ligne au-dessus de l'objet, visible à moins de 2,50 m. Ce qui se passe ensuite est à écrire dans tes scripts."),
+    el('div', { className: 'g2' }, nb('Visible jusqu’à (m)', 'vu', 1, 2000, 'toujours'), nb('Chargé jusqu’à (m)', 'charge', 5, 2000, '500')),
+    texte('Effet attaché', 'effet', chemin), texte('Son en continu', 'son', { pattern: '[A-Za-z0-9_]{1,128}', title: "Le nom d'un son du jeu, comme dans l'onglet Vivants.", placeholder: 'aucun' }), /^SK_/.test(nomDe(e.modele || '')) ? texte('Animation', 'animation', chemin) : '',
+    nb('Monde virtuel', 'monde', 0, 65535, '0, celui de tous')));
+  D.ontoggle = () => { plusOuvert = D.open; }; return D;
 }
 /** Matieres du modele choisi, emplacement par emplacement, avec de quoi en changer. */
 function matieresDe(D, e) {
@@ -763,10 +844,11 @@ function choisirMatiere(e, i) {
 }
 const copierTexte = (t) => navigator.clipboard.writeText(t).then(() => avis(`Copié : ${t}`), () => avis('Copie impossible.', true));
 function inspecterRepere(D) {
-  const r = reperes.choisi, { titre, lignes } = reperes.fiche(), b = (t, f, titre2) => el('button', { textContent: t, onclick: f, title: titre2 || '' });
+  const r = reperes.choisi, mur = estMur(r), { titre: nom, lignes } = reperes.fiche(), titre = mur ? 'Mur invisible' : nom, b = (t, f, titre2) => el('button', { textContent: t, onclick: f, title: titre2 || '' });
   const connu = !!index.get(r.c);
   D.append(el('h2', { textContent: titre }), el('div', { className: 'rang' }, b('Y aller', () => { const p = reperes.place(r); camera.position.copy(p).add(new THREE.Vector3(0, 0, 4).applyQuaternion(camera.quaternion)); }), b('Copier la position', () => copierTexte(r.t.slice(0, 3).map((v) => v.toFixed(1)).join(', '))),
-    connu && b('Masquer en jeu', () => { const id = r.c; choisir([]); modifier([id], () => modifs.set(id, { ...copie(fiche(id)), masque: true })); reperes.dessiner(); avis('Masqué. Ctrl+Z pour revenir.'); }, "Cache tout l'objet qui porte ce repère")));
+    connu && b('Masquer en jeu', () => { const id = r.c; choisir([]); modifier([id], () => modifs.set(id, { ...copie(fiche(id)), masque: true })); reperes.choisir(null); reperes.dessiner(); hitbox.dessiner(voir.collisions); inspecteur(); avis('Masqué. Ctrl+Z pour revenir.'); }, "Cache tout l'objet qui porte ce repère")));
+  if (mur) { lignes.shift(); D.append(el('p', { className: 'petit', textContent: 'Le jeu le pose sans modèle : on ne le voit pas, mais il arrête les joueurs.' })); }
   for (const [t, v] of lignes) D.append(el('div', { className: 'bloc' }, el('span', { textContent: t }), el('p', { className: 'petit', textContent: v })));
 }
 /** Volumes de collision caches du jeu, dans l'emprise de la selection et les memes niveaux. */
@@ -791,32 +873,40 @@ function saisir(i, c) {
   });
 }
 
+const LISTES = { a: 'Placés', d: 'Modifiés', m: 'Masqués' }; let listeVue = 'a', listeVoulue = false;
 function listeModifs() {
-  const L = $('modifs'), c = { a: 0, d: 0, m: 0 }, tous = [...modifs.values()].filter((e) => e.cle || !e.masque).reverse(); // un ajout masque n'existe que dans un autre etat
-  for (const e of tous) c[e.masque ? 'm' : e.cle ? 'd' : 'a']++;
-  $('nmodifs').textContent = tous.length ? `${nombre(c.a)} ajoutés, ${nombre(c.d)} modifiés, ${nombre(c.m)} masqués.${tous.length > 300 ? ' Les 300 derniers sont listés.' : ''}` : 'Aucun changement pour le moment.';
-  if (!$('p-modifs').classList.contains('on')) return;
-  L.textContent = '';
-  for (const e of tous.slice(0, 300)) {
-    const g = e.masque ? 'm' : e.cle ? 'd' : 'a', pt = el('i', { className: 'pt' }); pt.style.background = { a: 'var(--ajout)', d: 'var(--bouge)', m: 'var(--cache)' }[g];
-    const l = el('button', { className: 'ligne' + (choisis.has(e.id) ? ' on' : '') }, pt, el('span', { textContent: e.nom }), el('small', { textContent: { a: 'ajouté', d: 'modifié', m: 'masqué' }[g] }));
-    l.onclick = essayer(async () => {
+  const L = $('modifs'), par = { a: [], d: [], m: [] }, q = $('qmodif').value.toLowerCase().trim();
+  for (const e of [...modifs.values()].reverse()) if (e.cle || !e.masque) par[e.masque ? 'm' : e.cle ? 'd' : 'a'].push(e); // un ajout masque n'existe que dans un autre etat
+  if (!par[listeVue].length && !listeVoulue) listeVue = Object.keys(par).find((k) => par[k].length) ?? 'a';
+  for (const b of $('compteurs').children) { b.textContent = `${LISTES[b.dataset.g]} (${nombre(par[b.dataset.g].length)})`; b.classList.toggle('actif', b.dataset.g === listeVue); b.setAttribute('aria-pressed', b.dataset.g === listeVue); }
+  const g = listeVue, tous = q ? par[g].filter((e) => e.nom.toLowerCase().includes(q)) : par[g], haut = L.scrollTop;
+  $('nmodifs').textContent = tous.length > 200 ? 'Les 200 derniers sont listés' : ''; L.textContent = '';
+  if (!tous.length) L.append(el('p', { className: 'petit', style: 'padding:4px 8px', textContent: q ? 'Aucun nom ne correspond.' : { a: "Rien de placé. Choisis un modèle à gauche, puis « Placer ».", d: "Aucun objet du jeu n'a été déplacé ou retouché.", m: "Aucun objet du jeu n'est masqué." }[g] }));
+  for (const e of tous.slice(0, 200)) {
+    const pt = el('i', { className: 'pt' }); pt.style.background = { a: 'var(--ajout)', d: 'var(--bouge)', m: 'var(--cache)' }[g];
+    const l = el('button', { className: 'ligne' + (choisis.has(e.id) ? ' on' : '') }, pt, el('span', { textContent: e.nom }), el('small', { textContent: e.couche && e.couche !== 'Base' ? e.couche : '' }));
+    l.onclick = essayer(async (ev) => {
       if (e.masque) { modifier([e.id], () => modifs.delete(e.id)); avis(`${e.nom} est de nouveau visible`); return; }
+      if (ev.shiftKey || ev.ctrlKey) { choisir(choisis.has(e.id) ? choix.filter((x) => x !== e.id) : [...choix, e.id]); return; }
       if (versScene(e.t)[0].distanceTo(camera.position) > +$('rayon').value / 100) await aller(e.t[0], e.t[1]);
       choisir([e.id]); centrer();
     });
-    l.title = e.masque ? 'Cliquer pour le réafficher' : 'Cliquer pour y aller';
+    l.title = e.masque ? 'Cliquer pour le réafficher' : 'Cliquer pour y aller, Maj + clic pour en prendre plusieurs';
     L.append(l);
   }
+  L.scrollTop = haut;
 }
+for (const g in LISTES) $('compteurs').append(el('button', { type: 'button', onclick: () => { listeVue = g; listeVoulue = true; listeModifs(); } })), $('compteurs').lastChild.dataset.g = g;
+$('qmodif').oninput = () => listeModifs();
 
 // ---------------------------------------------------------------- panneau d'affichage
 
 const cochees = {};
 function coche(k, texte, f) { const c = el('input', { type: 'checkbox', checked: voir[k] }); cochees[k] = c; c.onchange = () => { voir[k] = c.checked; f?.(); if (!voir[k]) nettoyerChoix(); }; return el('label', { className: 'c' }, c, el('span', { textContent: texte })); }
 const nettoyerChoix = () => { if (choix.some((id) => !visible(id))) choisir(choix.filter(visible)); };
+function prendreVue(v) { const { rendu: r, ...reste } = v; Object.assign(voir, reste); if (r) $('rendu').value = r; for (const k in cochees) cochees[k].checked = voir[k]; appliquerAffichage(true); }
 function preparerAffichage() {
-  for (const [nom, v] of Object.entries(VUES)) $('vues').append(el('button', { textContent: nom, onclick: () => { const { rendu: r, ...reste } = v; Object.assign(voir, reste); if (r) $('rendu').value = r; for (const k in cochees) cochees[k].checked = voir[k]; appliquerAffichage(true); } }));
+  for (const [nom, v] of Object.entries(VUES)) $('vues').append(el('button', { textContent: nom, onclick: () => prendreVue(v) }));
   const solides = el('fieldset', {}, el('legend', { textContent: 'Solides' }), coche('solides', 'Montrer les solides (YDR)', () => appliquerAffichage()));
   for (const [k, t] of FAMILLES) { const l = coche(k, t, () => appliquerAffichage(k === 'decals')); l.style.paddingLeft = '18px'; solides.append(l); }
   $('couches').append(solides, el('fieldset', {}, el('legend', { textContent: 'Calques' }), ...CALQUES.map(([k, t]) => coche(k, t, () => appliquerAffichage()))), regard2.panneau(), reperes.panneau());
@@ -916,10 +1006,10 @@ function dessinerPlan() {
   const c = $('plan'), w = c.clientWidth, h = c.clientHeight, r = devicePixelRatio || 1; if (!w) return;
   c.width = w * r; c.height = h * r; const g = c.getContext('2d'); g.scale(r, r);
   const s = Math.max(1, plan.e + 0.4);
-  for (const [k, n] of casesPlan) { const [x, y] = k.split(',').map(Number), a = (x - plan.x) * plan.e + w / 2, b = (y - plan.y) * plan.e + h / 2; if (a < -s || b < -s || a > w || b > h) continue; g.fillStyle = `rgba(34,72,64,${Math.min(0.9, 0.18 + Math.log2(1 + n) * 0.14)})`; g.fillRect(a, b, s, s); }
+  for (const [k, n] of casesPlan) { const [x, y] = k.split(',').map(Number), a = (x - plan.x) * plan.e + w / 2, b = (y - plan.y) * plan.e + h / 2; if (a < -s || b < -s || a > w || b > h) continue; g.fillStyle = `rgba(150,172,158,${Math.min(0.85, 0.12 + Math.log2(1 + n) * 0.12)})`; g.fillRect(a, b, s, s); }
   const [X, Y] = versJeu(camera.position, camera.quaternion, camera.scale); const a = (X / cote - plan.x) * plan.e + w / 2, b = (Y / cote - plan.y) * plan.e + h / 2;
   const d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-  g.strokeStyle = g.fillStyle = '#a63d2f'; g.lineWidth = 2; g.beginPath(); g.arc(a, b, 4, 0, 7); g.fill(); g.beginPath(); g.moveTo(a, b); g.lineTo(a + d.x * 14, b + d.z * 14); g.stroke();
+  g.strokeStyle = g.fillStyle = '#ff9a2e'; g.lineWidth = 2; g.beginPath(); g.arc(a, b, 4, 0, 7); g.fill(); g.beginPath(); g.moveTo(a, b); g.lineTo(a + d.x * 14, b + d.z * 14); g.stroke();
 }
 let glisse = null;
 $('plan').onpointerdown = (e) => { glisse = { x: e.offsetX, y: e.offsetY, p: { ...plan }, bouge: false }; $('plan').setPointerCapture(e.pointerId); };
@@ -935,18 +1025,63 @@ function grille(L, chemins, choisirUn, dessiner = visionneuse.vignette, racine =
   const vus = new IntersectionObserver((l) => { for (const e of l) if (e.isIntersecting) { vus.unobserve(e.target); const c = e.target.querySelector('canvas'), encore = () => L.jeton === jeton && c.isConnected; if (e.target.dessiner) e.target.dessiner(c, encore).catch(() => { c.dataset.vide = '1'; }); else dessiner(e.target.dataset.c, c, encore); } }, { root: racine, rootMargin: '150px' });
   for (const x of chemins) {
     const c = x.cle ?? x, b = el('button', { className: 'case', title: x.titre ?? c }, el('canvas', { width: 144, height: 144 }), el('span', { textContent: x.titre ?? nomDe(c).replace(/^(SM|SK|MI)_/i, '').replace(/_/g, ' ') }));
-    b.dataset.c = c; b.dessiner = x.dessiner; b.onclick = () => choisirUn(c); vus.observe(b);
+    b.dataset.c = c; b.dessiner = x.dessiner; b.onclick = () => choisirUn(c, b); vus.observe(b);
+    if (L.id === 'objets') { b.draggable = true; b.ondblclick = () => placerApercu(); b.ondragstart = (e) => { choisirUn(c, b); e.dataTransfer.setData('text/plain', c); e.dataTransfer.effectAllowed = 'copy'; }; }
     L.append(x.retirer ? el('div', { className: 'kit' }, b, el('button', { className: 'fin', textContent: 'Retirer', onclick: x.retirer })) : b);
   }
 }
+const SORTES = [['', 'Objets'], ['vivants', 'Animés'], ['effets', 'Effets'], ['kits', 'Kits'], ['favoris', 'Favoris']];
+let favoris = []; try { favoris = JSON.parse(lire('atelier-favoris', '[]')); } catch { /* liste illisible */ }
+for (const [g, t] of SORTES) { const b = el('button', { type: 'button', textContent: t, onclick: () => montrerSorte(g) }); b.dataset.g = g; $('sortes').append(b); }
+function montrerSorte(g) {
+  $('genreobjet').value = g; for (const b of $('sortes').children) { b.classList.toggle('actif', b.dataset.g === g); b.setAttribute('aria-pressed', b.dataset.g === g); }
+  $('seulposes').hidden = g !== ''; $('qobjet').placeholder = { '': 'Chercher un modèle, ex. barrel, door', vivants: 'Chercher, ex. hippogriff', effets: 'Chercher un effet, ex. smoke', kits: 'Chercher un kit', favoris: 'Chercher dans tes favoris' }[g];
+  chercher();
+}
 const chercher = essayer(async () => {
-  const n = ++demande, genre = $('genreobjet').value;
-  if (genre === 'kits') { await kits.montrer(); return; }
-  const r = await api(`recherche?genre=${genre}&q=` + encodeURIComponent($('qobjet').value)); if (n !== demande) return;
-  grille($('objets'), r.modeles, (c) => (remplaces ? remplacerPar(c) : poserNeuf(c)));
-  $('nobjets').textContent = `${pluriel(r.total, "modèle")}${r.total > r.modeles.length ? `, les ${r.modeles.length} premiers sont montrés` : ''}. Clique pour en poser un devant toi.`;
+  const n = ++demande, genre = $('genreobjet').value, mots = $('qobjet').value.toLowerCase().split(/\s+/).filter(Boolean);
+  if (genre === 'kits') { $('objets').className = 'liste cases'; await kits.montrer(); return; }
+  let r;
+  if (genre === 'favoris') { const l = favoris.filter((c) => mots.every((m) => c.toLowerCase().includes(m))); r = { total: l.length, modeles: l }; } else for (;;) {
+    r = await api(`recherche?genre=${genre}&poses=${genre === '' && $('poses').checked ? 1 : 0}&q=` + encodeURIComponent($('qobjet').value)); if (n !== demande) return;
+    if (r.pret !== false) break;
+    $('nobjets').textContent = 'Relevé de ce que le jeu place, quelques secondes la première fois…'; await new Promise((x) => setTimeout(x, 500)); if (n !== demande) return;
+  }
+  const reste = r.total > r.modeles.length ? `, les ${r.modeles.length} premiers sont montrés` : '', L = $('objets');
+  if (genre === 'effets') {
+    L.className = 'liste'; L.textContent = ''; L.jeton = null;
+    for (const c of r.modeles) { const b = el('button', { className: 'ligne', title: c, ondblclick: () => placerApercu() }, el('span', { textContent: nomDe(c).replace(/^VFX_NS_/i, '').replace(/_/g, ' ') }), el('small', { textContent: c.split('/').at(-2) })); b.onclick = () => choisirModele(c, b); L.append(b); }
+    $('nobjets').textContent = `${pluriel(r.total, 'effet')}${reste}.`; return;
+  }
+  L.className = 'liste cases'; grille(L, r.modeles, choisirModele);
+  $('nobjets').textContent = genre === 'favoris' && !favoris.length ? "Aucun favori. L'étoile sous l'aperçu d'un modèle le range ici." : `${pluriel(r.total, 'modèle')}${reste}.`;
 });
-$('genreobjet').onchange = () => chercher();
+$('poses').checked = lire('atelier-poses', '') === '1'; $('poses').onchange = () => { retenir('atelier-poses', $('poses').checked ? '1' : ''); chercher(); };
+
+/** Le modele choisi dans la bibliotheque : on le voit tourner, avec sa taille, avant de le placer. */
+let apercu = null; // { c, genre, vue }
+const choisirModele = essayer(async (c, b) => {
+  const genre = $('genreobjet').value, A = $('apercu');
+  document.querySelectorAll('#objets .on').forEach((x) => x.classList.remove('on')); b?.classList.add('on');
+  if (apercu?.c === c) return;
+  apercu?.vue?.arreter(); const ici = apercu = { c, genre, vue: null };
+  const grand = el('div', { className: 'grand' }), dit = el('p', { className: 'petit', textContent: genre === 'effets' ? 'Le jeu anime cet effet ; ici, un repère montre où il est.' : 'Lecture…' });
+  const etoile = bIcone('etoile', 'Favori', () => { const i = favoris.indexOf(c); if (i < 0) favoris.unshift(c); else favoris.splice(i, 1); retenir('atelier-favoris', JSON.stringify(favoris)); marquer(); if ($('genreobjet').value === 'favoris') chercher(); });
+  const marquer = () => { const on = favoris.includes(c); etoile.classList.toggle('actif', on); etoile.title = on ? 'Retirer des favoris' : 'Ajouter aux favoris'; }; marquer();
+  A.hidden = false; A.replaceChildren(el('h3', { textContent: nomDe(c).replace(/^(SM|SK|VFX_NS)_/i, '').replace(/_/g, ' '), title: c }), ...(genre === 'effets' ? [] : [grand]), dit,
+    el('div', { className: 'rang' }, el('button', { type: 'button', className: 'fort', textContent: remplaces ? 'Remplacer par celui-ci' : 'Placer', onclick: placerApercu }), ...(genre === 'effets' ? [] : [etoile, bIcone('globe', 'Où le jeu le place', () => ouTrouver(c)), bIcone('fichier', 'Voir le fichier du jeu', () => fichiers.ouvrir(c))]), bIcone('copie', 'Copier son chemin', () => copierTexte(c))));
+  if (genre === 'effets') return;
+  try {
+    const vue = await visionneuse.montrer(c, grand); if (apercu !== ici) { vue.arreter(); return; }
+    ici.vue = vue; const t = vue.f.boite.getSize(new THREE.Vector3()); dit.textContent = `${[t.x, t.z, t.y].map((v) => v.toLocaleString('fr', { maximumFractionDigits: 2 })).join(' × ')} m, ${nombre(vue.f.geo.index.count / 3)} triangles`;
+  } catch { if (apercu === ici) { grand.remove(); dit.textContent = "Ce modèle n'a rien à afficher."; } }
+});
+/** Pose le modele choisi, devant toi ou la ou on le lache. */
+function placerApercu(point) {
+  if (!apercu) return null;
+  const { c, genre } = apercu, p = point?.isVector3 ? point : undefined;
+  return genre === 'effets' ? viv.creer('effet', { id: c }, p) : remplaces ? remplacerPar(c) : poserNeuf(c, p);
+}
 
 /** Liste les endroits du jeu ou un modele est pose. */
 const ouTrouver = essayer(async (c) => {
@@ -963,8 +1098,9 @@ function debuterRemplacement() {
   remplaces = [...choix];
   document.querySelector('[data-p=objets]').click(); direRemplacement(); $('qobjet').focus();
 }
+const direBouton = () => { const b = $('apercu').querySelector('.fort'); if (b) b.textContent = remplaces ? 'Remplacer par celui-ci' : 'Placer'; };
 function direRemplacement() {
-  const R = $('remplacer'); R.textContent = ''; R.hidden = !remplaces;
+  const R = $('remplacer'); R.textContent = ''; R.hidden = !remplaces; direBouton();
   if (remplaces) R.append(el('span', { textContent: `Choisis ce qui remplace ${remplaces.length > 1 ? `ces ${nombre(remplaces.length)} objets` : `« ${fiche(remplaces[0])?.nom ?? 'cet objet'} »`}.` }), el('button', { className: 'fin', textContent: 'Annuler', onclick: () => { remplaces = null; direRemplacement(); } }));
 }
 const remplacerPar = essayer(async (c) => {
@@ -983,15 +1119,15 @@ const remplacerPar = essayer(async (c) => {
   });
   choisir(cree.map((e) => e.id)); avis(`${pluriel(ids.length, 'objet')} remplacé${ids.length > 1 ? 's' : ''}. Ctrl+Z pour revenir.`);
 });
-const poserNeuf = essayer(async (c) => {
-  const m = await forme(c), p = devant(); p.y -= m.boite.min.y;
+const poserNeuf = essayer(async (c, ou) => {
+  const m = await forme(c), p = ou?.clone() ?? devant(); p.y -= m.boite.min.y;
   ajouter([{ modele: c, habits: '', classe: 'Ajout', nom: nomDe(c), n: '', g: 'objets', t: versJeu(p, new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)), collision: true, couche: 'Base' }]);
   $('c').focus();
 });
 
 // ---------------------------------------------------------------- fenetres
 
-function fenetre(...contenu) { const d = $('d'); d.textContent = ''; const f = el('form', { method: 'dialog' }, ...contenu); d.append(f); if (!d.open) d.showModal(); return f; }
+function fenetre(...contenu) { const d = $('d'); d.textContent = ''; const f = el('form', { method: 'dialog' }, ...contenu); d.append(f); if (!d.open) d.showModal(); d.scrollTop = 0; return f; }
 const fermer = (t) => el('button', { type: 'button', textContent: t || 'Fermer', onclick: () => $('d').close() });
 const rangee = (...l) => el('div', { className: 'rang' }, ...l);
 const confirmer = (texte, oui) => new Promise((r) => {
@@ -1122,19 +1258,21 @@ const envoyer = essayer(async () => {
   await versArcane(projet, true);
 });
 $('envoyer').onclick = envoyer;
+const plusDesAutres = (p) => p && Object.fromEntries(Object.entries(p).filter(([k]) => ['vu', 'charge', 'monde'].includes(k))); // une invite ou un son ne se repete pas a chaque morceau
 async function versArcane(nom, discret) {
   if (projet === BROUILLON && nom !== BROUILLON) repris = BROUILLON;
   if (projet !== nom) { if ((await api('projets')).some((p) => p.nom === nom)) throw new Error(`Un projet « ${nom} » existe déjà : choisis un autre nom, ou ouvre-le.`); nommer(nom); }
   await garder();
   if (etat.distant) avis(`Envoi vers ${etat.distant.adresse}…`);
-  const s = sc.pourArcane(), l = [...sc.base.values()].filter((e) => !s.pris.has(e.id)), objets = s.objets, vivants = l.filter((e) => e.vif && !e.masque).map(viv.element);
-  for (const e of l) if (!e.masque && !e.vif) for (const m of morceauxDe(e)) objets.push({ nom: m.morceau < 0 ? e.nom : nomDe(m.modele), modele: m.modele, habits: m.habits, t: m.ou.t, collision: e.collision, couche: e.couche });
-  const r = await api('exporter', { nom, carte, cacher: [...l.filter((e) => e.cle).map((e) => e.cle), ...s.cacher], objets, vivants, scenes: s.scenes });
+  const s = sc.pourArcane(), tous = [...sc.base.values()].filter((e) => !s.pris.has(e.id)), verrous = portes.verrous(tous), l = tous.filter((e) => !(e.verrou && portes.aSaPlace(e))), objets = s.objets, renvois = new Map(), vivants = l.filter((e) => e.vif && !e.masque).map(viv.element);
+  for (const e of l) if (!e.masque && !e.vif) { const refs = new Map(); renvois.set(e.id, refs); for (const m of morceauxDe(e)) { const ref = `o${objets.length}`; refs.set(m.morceau, ref); objets.push({ ref, nom: m.morceau < 0 ? e.nom : nomDe(m.modele), modele: m.modele, habits: m.habits, t: m.ou.t, collision: e.collision, couche: e.couche, plus: refs.size === 1 ? e.plus : plusDesAutres(e.plus) }); } }
+  const battantes = await portes.pourArcane(l, renvois);
+  const r = await api('exporter', { nom, carte, cacher: [...l.filter((e) => e.cle).map((e) => e.cle), ...s.cacher], objets, vivants, scenes: s.scenes, portes: battantes, verrous });
   retenir('atelier-envoi', nom);
   if (etat.relais) { avis('Carte déposée dans ton dossier. Ce dossier n’est pas celui d’un serveur : à toi de la faire suivre.'); if (discret) return; }
   else if (discret && r.surServeur && !r.programmes) { suivre(nom, r.envoi, null, r.murs); return; }
   const suivi = el('p', { className: 'petit', role: 'status' });
-  fenetre(el('h2', { textContent: r.surServeur ? 'Carte envoyée' : 'Carte exportée' }), el('p', { style: 'margin:0', textContent: [r.places && `${pluriel(r.places, 'objet')} placé${r.places > 1 ? 's' : ''}`, r.vivants && `${pluriel(r.vivants, 'élément')} vivant${r.vivants > 1 ? 's' : ''}`, r.masques && `${pluriel(r.masques, 'objet')} du jeu masqué${r.masques > 1 ? 's' : ''}${r.murs ? `, dont ${pluriel(r.murs, 'mur')} invisible${r.murs > 1 ? 's' : ''}` : ''}`, s.scenes.length && pluriel(s.scenes.length, 'scène')].filter(Boolean).join(', ') + '.' }), s.scenes.length ? el('p', { className: 'petit', textContent: `En jeu : ${s.scenes.map((k) => `/${nom} scene ${k.nom}`).join(', ')}` }) : '', el('p', { className: 'petit', textContent: r.dossier }),
+  fenetre(el('h2', { textContent: r.surServeur ? 'Carte envoyée' : 'Carte exportée' }), el('p', { style: 'margin:0', textContent: [r.places && `${pluriel(r.places, 'objet')} placé${r.places > 1 ? 's' : ''}`, r.vivants && `${pluriel(r.vivants, 'élément')} vivant${r.vivants > 1 ? 's' : ''}`, r.masques && `${pluriel(r.masques, 'objet')} du jeu masqué${r.masques > 1 ? 's' : ''}${r.murs ? `, dont ${pluriel(r.murs, 'mur')} invisible${r.murs > 1 ? 's' : ''}` : ''}`, s.scenes.length && pluriel(s.scenes.length, 'scène'), (battantes.length + verrous.length) && pluriel(battantes.length + verrous.length, 'porte')].filter(Boolean).join(', ') + '.' }), s.scenes.length ? el('p', { className: 'petit', textContent: `En jeu : ${s.scenes.map((k) => `/${nom} scene ${k.nom}`).join(', ')}` }) : '', el('p', { className: 'petit', textContent: r.dossier }),
     el('p', { style: 'margin:0', textContent: !r.surServeur ? "Copie ce dossier dans resources sur ton serveur, ou indique son emplacement dans Réglages pour que ce soit automatique." : r.nouveau ? `Première fois : tape refresh puis ensure ${nom} dans la console du serveur, ou relance-le. Ensuite, « Envoyer » suffira.` : r.programmes ? `L'Atelier a évolué : tape une fois ensure ${nom} dans la console du serveur. Ensuite, « Envoyer » suffira.` : 'Le serveur la recharge tout seul, sans déconnecter personne.' }), suivi,
     rangee(r.distant ? '' : el('button', { type: 'button', textContent: 'Ouvrir le dossier', onclick: essayer(() => api('montrer', { dossier: r.dossier })) }), fermer()));
   if (r.surServeur && !etat.relais) suivre(nom, r.envoi, suivi, r.murs);
@@ -1164,11 +1302,41 @@ const reprendre = essayer(async (nom) => {
   avis(`Retour de Blender : ${pluriel(r.deplaces, 'objet')} déplacé${r.deplaces > 1 ? 's' : ''}, ${pluriel(r.ajouts.length, 'ajout')}, ${pluriel(r.supprimes.length, 'suppression')}.${r.propres ? ` ${pluriel(r.propres, 'modèle')} à toi ou retouchés s'exportent depuis Blender.` : ''}`);
 });
 
-$('aide').onclick = () => {
-  const d = el('dl');
-  for (const [k, t] of [['Clic droit maintenu', 'regarder autour'], ['Z Q S D', 'se déplacer'], ['A / E', 'descendre / monter'], ['Maj', 'aller plus vite'], ['Molette', 'avancer ; avec le clic droit : vitesse'], ['Clic', "sélectionner selon le menu « Clic »"], ['Double-clic', 'prendre le bâtiment ou lieu entier'], ['Entrée', 'finir un trajet'], ['Espace', 'lire ou arrêter la scène'], ['Clic gauche glissé', 'sélectionner dans un cadre'], ['Maj + clic ou cadre', 'ajouter à la sélection'], ['1 2 3', 'déplacer, tourner, taille'], ['F', 'centrer sur la sélection'], ['G', 'poser au sol'], ['Maj + glisser une flèche', 'déplacer une copie'], ['O', 'vue de dessus, sans plafond'], ['P', 'se promener à pied'], ['Suppr', 'masquer ou supprimer'], ['Ctrl+D', 'dupliquer'], ['Ctrl+C / X / V', 'copier, couper, coller'], ['Ctrl+Z / Y', 'annuler, rétablir']]) d.append(el('dt', {}, el('kbd', { textContent: k })), el('dd', { textContent: t }));
-  fenetre(el('h2', { textContent: 'Raccourcis' }), d, fermer());
+function raccourcis() {
+  const bloc = (titre, l) => { const d = el('dl'); for (const [k, t] of l) d.append(el('dt', {}, el('kbd', { textContent: k })), el('dd', { textContent: t })); return el('div', { className: 'bloc' }, el('h3', { textContent: titre }), d); };
+  fenetre(el('h2', { textContent: 'Raccourcis' }),
+    bloc('Se déplacer', [['Clic droit maintenu', 'regarder autour'], ['Z Q S D', 'se déplacer'], ['A / E', 'descendre / monter'], ['Maj', 'aller plus vite'], ['Molette', 'avancer ; avec le clic droit : vitesse'], ['Double-clic au loin', 'aller à cet endroit'], ['F', 'centrer sur la sélection'], ['O', 'vue de dessus, sans plafond'], ['P', 'se promener à pied']]),
+    bloc('Choisir', [['Clic', 'sélectionner selon le menu « Clic »'], ['Double-clic', 'prendre le bâtiment ou lieu entier'], ['Clic gauche glissé', 'sélectionner dans un cadre'], ['Maj + clic ou cadre', 'ajouter à la sélection'], ['H', 'montrer les hitbox']]),
+    bloc('Modifier', [['V 1 2 3', 'sélectionner, déplacer, tourner, taille'], ['L', 'poignées en global ou en local'], ['M', 'aimant'], ['G', 'poser au sol'], ['Maj + glisser une flèche', 'déplacer une copie'], ['Suppr', 'masquer ou supprimer'], ['Ctrl+D', 'dupliquer'], ['Ctrl+C / X / V', 'copier, couper, coller'], ['Ctrl+Z / Y', 'annuler, rétablir'], ['Ctrl+O / S', 'ouvrir, enregistrer']]),
+    bloc('Scènes et trajets', [['Espace', 'lire ou arrêter la scène'], ['Entrée', 'finir un trajet']]), fermer());
+}
+const enregistrer = () => (projet && projet !== BROUILLON ? garder().then(() => avis(`« ${projet} » enregistré.`)) : $('projet').click());
+const onglet = (p, f) => { document.querySelector(`[data-p=${p}]`).click(); f?.(); };
+const vivant = (g) => onglet('vivants', () => { $('genrevif').value = g; $('genrevif').onchange(); $('qvif').focus(); });
+const allerA = () => {
+  const c = el('input', { placeholder: '358000, -462000, -41000', ariaLabel: 'Coordonnées du jeu', required: true }), [x, y, z] = versJeu(camera.position, camera.quaternion, camera.scale);
+  const f = fenetre(el('h2', { textContent: 'Aller à des coordonnées' }), el('label', {}, el('span', { textContent: 'X, Y et Z du jeu, en centimètres (Z au choix)' }), c), el('p', { className: 'petit', textContent: `Tu es en ${[x, y, z].map((v) => v.toFixed(0)).join(', ')}.` }), rangee(el('button', { className: 'fort', textContent: 'Y aller' }), fermer('Annuler')));
+  f.onsubmit = (e) => { const n = c.value.match(/-?\d+(\.\d+)?/g)?.map(Number); if (!n || n.length < 2) { e.preventDefault(); c.setCustomValidity('Il faut au moins X et Y.'); c.reportValidity(); c.oninput = () => c.setCustomValidity(''); return; } allerPoint(n); };
 };
+const allerPoint = (n) => aller(n[0], n[1]).then(() => { if (n[2] !== undefined) { camera.position.set(0, (n[2] - O.z) / 100 + 2, 4); camera.lookAt(0, (n[2] - O.z) / 100, 0); } });
+const menuAjouter = () => [{ t: 'Objet du jeu…', f: () => onglet('objets', () => { montrerSorte(''); $('qobjet').focus(); }) }, { t: 'Objet animé…', f: () => onglet('objets', () => montrerSorte('vivants')) }, { t: 'Effet…', f: () => onglet('objets', () => montrerSorte('effets')) }, { t: 'Un de mes kits…', f: () => onglet('objets', () => montrerSorte('kits')) }, null,
+  { t: 'Personnage…', f: () => vivant('personnage') }, { t: 'Créature ou animal…', f: () => vivant('creature') }, { t: 'Ennemi ou allié…', f: () => vivant('ennemi') }, null,
+  { t: 'Lumière…', f: () => vivant('lumiere') }, { t: 'Son…', f: () => vivant('son') }, null, { t: 'Texte flottant', f: () => viv.creer('autre', { id: 'texte', nom: 'Texte flottant' }) }, { t: 'Zone', f: () => viv.creer('autre', { id: 'zone-boite', nom: 'Zone carrée' }) }, { t: 'Mur invisible', f: () => viv.creer('autre', { id: 'mur', nom: 'Mur invisible' }) }, { t: 'Point nommé', f: () => viv.creer('autre', { id: 'point', nom: 'Point nommé' }) }];
+creerMenus({
+  fichier: () => [{ t: 'Nouvelle carte', f: () => recommencer() }, { t: 'Ouvrir…', k: 'Ctrl+O', f: () => $('projet').click() }, { t: 'Enregistrer', k: 'Ctrl+S', f: enregistrer }, { t: 'Versions précédentes…', f: () => versions(), off: !projet }, null,
+    { t: 'Envoyer au serveur', f: () => envoyer() }, { t: 'Exporter…', f: () => exporter() }, { t: 'Reprendre de Blender…', f: () => $('reprendre').click() }, null, { t: 'Fichiers du jeu…', f: () => fichiers.ouvrir() }, { t: 'Réglages…', f: () => $('reglages').click() }],
+  edition: () => { const rien = !choix.length, fixe = rien || !choix.every(mobile); return [{ t: 'Annuler', k: 'Ctrl+Z', f: annuler, off: !passe.length }, { t: 'Rétablir', k: 'Ctrl+Y', f: refaire, off: !futur.length }, null, { t: 'Couper', k: 'Ctrl+X', f: () => { copier(); supprimer(); }, off: fixe }, { t: 'Copier', k: 'Ctrl+C', f: copier, off: fixe }, { t: 'Coller', k: 'Ctrl+V', f: coller, off: !presse.length }, { t: 'Dupliquer', k: 'Ctrl+D', f: dupliquer, off: fixe }, { t: 'Masquer ou supprimer', k: 'Suppr', f: supprimer, off: rien }, null,
+    { t: 'Poser au sol', k: 'G', f: poserAuSol, off: fixe }, { t: 'Remplacer par…', f: debuterRemplacement, off: fixe || choix.some((id) => modifs.get(id)?.vif) }, { t: 'Enregistrer comme kit…', f: () => kits.enregistrer(choix), off: fixe }, null,
+    { t: 'Poignées en global', f: () => regler('world'), on: axes === 'world' }, { t: 'Poignées en local', f: () => regler('local'), on: axes === 'local' }, { t: 'Aimant', k: 'M', f: () => aimanter(), on: $('aimant').classList.contains('actif') }, null, { t: 'Ne rien sélectionner', k: 'Échap', f: () => choisir([]), off: rien }]; },
+  ajouter: menuAjouter,
+  vue: () => [...Object.entries(VUES).map(([t, v]) => ({ t, f: () => prendreVue(v) })), null, { t: 'Vue de dessus', k: 'O', f: () => regard2.basculerDessus(), on: regard2.dessus }, { t: 'À pied', k: 'P', f: () => regard2.marcher(), on: !!regard2.pied }, { t: 'Fil de fer', f: () => basculer('fil'), on: voir.fil }, null,
+    'Textures', ...['256', '512', '1024', '2048'].map((q) => ({ t: `${q} px`, on: $('qtex').value === q, f: () => { $('qtex').value = q; $('qtex').onchange(); } })), null, { t: 'Charger en avançant', on: $('auto').checked, f: () => $('auto').click() }, { t: 'Heure, coupe, lampes, repères…', f: () => onglet('voir') }],
+  calques: () => [{ t: 'Hitbox', k: 'H', on: voir.collisions, f: montrerHitbox }, { t: 'Carte complète au loin', on: voir.monde, f: () => basculer('monde') }, { t: 'Limites des niveaux', on: voir.limites, f: () => basculer('limites') }, null, { t: 'Tous les solides', on: voir.solides, f: () => basculer('solides') }, ...FAMILLES.map(([k, t]) => ({ t, on: voir[k], f: () => basculer(k) })), null, { t: 'Niveaux chargés…', f: () => onglet('voir', () => $('niveaux').scrollIntoView()) }],
+  aller: () => [{ t: 'Sur la sélection', k: 'F', f: centrer, off: !choix.length }, { t: 'À des coordonnées…', f: allerA }, { t: 'Chercher un lieu…', f: () => onglet('lieux', () => $('qlieu').focus()) }, null, ...RENDEZVOUS.map(([t, m]) => [t, lieux.find((l) => m.test(l.nom))]).filter(([, l]) => l).map(([t, l]) => ({ t, f: () => entrerOuAller(l) })), null, { t: 'Tout afficher', f: () => $('isole').lastChild.click(), off: !isole }],
+  aide: () => [{ t: 'Raccourcis', f: raccourcis }, { t: 'Faire une scène', f: () => { if ($('scenes').hidden) $('modescene').click(); avis('Sélectionne des objets, puis « Nouvelle scène » dans le bandeau du bas.'); } }, { t: "Voir la notice et les nouveautés", f: () => open('https://github.com/J-Gaetan/HL-Mapper', '_blank', 'noopener') }],
+});
+const RENDEZVOUS = [['Grande Salle', /^SUB_GreatHall_INT$/i], ['Grand Escalier', /^SUB_GrandStaircase_INT$/i], ['Bibliothèque', /^SUB_Library_INT$/i], ['Cour de la Tour de l’Horloge', /^SUB_ClockTowerCourtyard/i], ['Rues de Pré-au-Lard', /SUB_HM_Streets/i], ['Terrain de Quidditch', /Quidditch/i]];
+const entrerOuAller = (l) => (l.role === 'interieur' ? entrer(l) : aller(l.x, l.y, l.carte));
 
 // ---------------------------------------------------------------- regarder autrement
 
@@ -1191,6 +1359,7 @@ const regard2 = creerVue({ posees: () => viv.lampes(), scene, camera, rendu, sol
 
 // ---------------------------------------------------------------- reperes
 
+const hitbox = creerHitbox({ scene, lots, niveauVisible, masque: (c) => !!modifs.get(c)?.masque, actif: (ms) => actif(ms) });
 const reperes = creerReperes({ scene, camera, lots, niveauVisible, masque: (c) => !!modifs.get(c)?.masque, nomNiveau: (n) => niveaux.get(n)?.nom ?? n, actif: (ms) => actif(ms) });
 
 // ---------------------------------------------------------------- scenes
@@ -1223,6 +1392,7 @@ const viv = creerVivants({
   scene, camera, modifs, copie, fiche, forme, ajouter, modifier, valider, choisir, editer, synchroniser, reposer, placer, visionneuse, devant, choix: () => choix, actif: (ms) => actif(ms), visible: () => voir.vivants !== false, lampes: () => regard2.allumer(), rafraichirFiche: () => inspecteur(),
   poignee: (on) => { if (on) choisir(choix); else poignee.detach(); }, grille: (L, l, f, racine) => grille(L, l, f, undefined, racine),
 });
+const portes = creerPortes({ morceaux: morceauxDe, forme, bouge, placer, synchroniser: (id) => { poser(id); }, reposer, editer, actif: (ms) => actif(ms) });
 const kits = creerKits({ fiche, copie, boiteDe, morceaux: morceauxDe, fenetre, fermer, confirmer, ajouter, devant, visionneuse, grille: (L, l, f, racine) => grille(L, l, f, undefined, racine) });
 
 // ---------------------------------------------------------------- clavier, souris, boucle
@@ -1255,29 +1425,33 @@ c3.addEventListener('pointerup', (e) => {
   }
   const r = reperes.viser(e.offsetX, e.offsetY, c3.clientWidth, c3.clientHeight);
   if (r) { choisir([]); reperes.choisir(r); inspecteur(); return; }
-  selectionner(viser((e.offsetX / c3.clientWidth) * 2 - 1, 1 - (e.offsetY / c3.clientHeight) * 2)?.id, e.shiftKey);
+  const v = viser((e.offsetX / c3.clientWidth) * 2 - 1, 1 - (e.offsetY / c3.clientHeight) * 2), mur = voir.collisions && !e.shiftKey && hitbox.viser(rayon3);
+  if (mur && (!v || mur.distance < v.point.distanceTo(camera.position) + 0.02)) { choisir([]); reperes.choisir(mur.repere); inspecteur(); return; }
+  selectionner(v?.id, e.shiftKey);
 });
 /** Point vise a la souris, sans tenir compte du personnage dont on trace le trajet. */
 const auSol = (e) => { const h = viser((e.offsetX / c3.clientWidth) * 2 - 1, 1 - (e.offsetY / c3.clientHeight) * 2, (i) => i.object.userData.cles?.[i.instanceId] === viv.trace?.id || ['vivants', 'vegetation'].includes(i.object.userData.g)); return h && h.point; };
-c3.addEventListener('dblclick', essayer(async (e) => { if (viv.trace) return; const id = viser((e.offsetX / c3.clientWidth) * 2 - 1, 1 - (e.offsetY / c3.clientHeight) * 2)?.id; if (id) choisir(await etendre(id, 'lieu')); }));
+c3.addEventListener('dblclick', essayer(async (e) => { if (viv.trace) return; const id = viser((e.offsetX / c3.clientWidth) * 2 - 1, 1 - (e.offsetY / c3.clientHeight) * 2)?.id; if (id) { choisir(await etendre(id, 'lieu')); return; } const p = lointainVisible() && monde.viser(rayon3); if (p) { const [X, Y] = versJeu(p, new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)); await aller(X, Y); } })); // au loin : on y va
+c3.addEventListener('dragover', (e) => { if (apercu) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+c3.addEventListener('drop', (e) => { if (!apercu || e.dataTransfer.getData('text/plain') !== apercu.c) return; e.preventDefault(); const p = viser((e.offsetX / c3.clientWidth) * 2 - 1, 1 - (e.offsetY / c3.clientHeight) * 2, (i) => i.object.userData.g === 'vivants')?.point; placerApercu(p?.clone()); c3.focus(); });
 c3.addEventListener('wheel', (e) => { e.preventDefault(); if (regard) { vitesse = Math.min(400, Math.max(1, vitesse * Math.exp(-e.deltaY * 0.001))); return; } camera.position.add(new THREE.Vector3(0, 0, e.deltaY * 0.01 * Math.max(0.5, vitesse / 12)).applyQuaternion(camera.quaternion)); }, { passive: false });
 addEventListener('keydown', (e) => {
   if (e.target.matches('input:not([type=checkbox]),select,textarea') || $('d').open || $('fichiers').open) return;
   const k = e.key.toLowerCase();
   if (e.ctrlKey || e.metaKey) {
-    const f = { z: e.shiftKey ? refaire : annuler, y: refaire, d: dupliquer, c: copier, v: coller, x: () => { copier(); supprimer(); }, s: () => (projet && projet !== BROUILLON ? garder() : $('projet').click()) }[k];
+    const f = { z: e.shiftKey ? refaire : annuler, y: refaire, d: dupliquer, c: copier, v: coller, x: () => { copier(); supprimer(); }, s: enregistrer, o: () => $('projet').click() }[k];
     if (f && !(k === 'c' && String(getSelection()))) { e.preventDefault(); f(); }
     return;
   }
   if (viv.trace && ['enter', 'escape', 'delete', 'backspace'].includes(k)) { e.preventDefault(); if (k === 'enter' || k === 'escape') viv.finir(); else viv.retirerPoint(); return; }
   if (e.code === 'Digit1') outil('translate'); else if (e.code === 'Digit2') outil('rotate'); else if (e.code === 'Digit3') outil('scale');
-  else if (k === 'f') centrer(); else if (k === 'g') poserAuSol(); else if (k === 'p') regard2.marcher(); else if (k === 'o') regard2.basculerDessus();
+  else if (k === 'f') centrer(); else if (k === 'g') poserAuSol(); else if (k === 'p') regard2.marcher(); else if (k === 'o') regard2.basculerDessus(); else if (k === 'h' && !e.repeat) montrerHitbox(); else if (k === 'l' && !e.repeat) basculerAxes(); else if (k === 'm' && !e.repeat) aimanter(); else if (k === 'v') outil('select');
   else if (e.code === 'Space') { e.preventDefault(); if (sc.courant && !regard2.pied && !e.repeat) { sc.jouerDepuisIci(); return; } } else if (k === 'delete' || k === 'backspace') { if (!sc.effacerVisee()) supprimer(); } else if (k === 'escape') { if (viv.anime) viv.animer(null); else if (regard2.pied) regard2.marcher(false); else choisir([]); }
   touches.add(e.code);
 });
 addEventListener('keyup', (e) => touches.delete(e.code)); addEventListener('blur', () => { touches.clear(); regard = null; });
 
-let avantT = performance.now(), tic = 0, jusque = 0, dessin = 0, derniereVue = '';
+let images = 0, imagesVues = 0, avantT = performance.now(), tic = 0, jusque = 0, dessin = 0, derniereVue = '';
 /** Garde l'affichage vivant pendant quelques instants. */
 const actif = (ms = 1500) => { jusque = Math.max(jusque, performance.now() + ms); };
 quandActif(() => actif(400));
@@ -1298,11 +1472,13 @@ function boucle(t) {
   const vue = [...camera.position.toArray(), ...camera.quaternion.toArray(), camera.aspect].join();
   if (vue !== derniereVue) { derniereVue = vue; actif(300); }
   // Rien ne bouge : inutile de redessiner soixante fois par seconde.
-  if (!window.atelier.arret && (t < jusque || t - dessin > 1000)) { rendu.render(scene, camera); dessin = t; }
+  if (!window.atelier.arret && (t < jusque || t - dessin > 1000)) { rendu.render(scene, camera); contour.dessiner(); dessin = t; images++; }
   if (++tic % 20 === 0 && !enCours) affiner();
   if (tic % 15 === 0) {
     const [x, y, z] = versJeu(camera.position, camera.quaternion, camera.scale);
-    $('pos').textContent = `X ${x.toFixed(0)}  Y ${y.toFixed(0)}  Z ${z.toFixed(0)}`; $('vit').textContent = `Vitesse ${vitesse.toFixed(0)} m/s`;
+    $('pos').textContent = `X ${x.toFixed(0)}  Y ${y.toFixed(0)}  Z ${z.toFixed(0)}`; $('vit').textContent = `${vitesse.toFixed(0)} m/s`;
+    const [a, b] = monde.avancement; $('loin').textContent = lointainVisible() && b && a < b ? `Carte au loin ${Math.floor(a / b * 100)} %` : '';
+    if (t - imagesVues > 900) { const n = images / ((t - imagesVues) / 1000); $('ips').textContent = images > 3 ? `${n.toFixed(0)} images/s` : ''; images = 0; imagesVues = t; }
     if (tic % 45 === 0 && $('p-lieux').classList.contains('on')) dessinerPlan();
     const R = +$('rayon').value;
     if ($('auto').checked && !isole && dernier && !enCours && Math.hypot(x - dernier.x, y - dernier.y) > R * 0.6) {
@@ -1315,17 +1491,19 @@ function boucle(t) {
 
 // ---------------------------------------------------------------- demarrage
 
-document.querySelectorAll('.onglets button').forEach((b) => { b.onclick = () => { document.querySelectorAll('.onglets button').forEach((x) => { const on = x === b; x.setAttribute('aria-selected', on); $('p-' + x.dataset.p).classList.toggle('on', on); }); if (b.dataset.p === 'objets' && !$('objets').childElementCount) chercher(); if (b.dataset.p === 'vivants' && !$('vivants').childElementCount) viv.lister(); if (b.dataset.p === 'lieux') dessinerPlan(); if (b.dataset.p === 'modifs') listeModifs(); }; });
-document.querySelectorAll('#outils [data-m]').forEach((b) => { b.onclick = () => outil(b.dataset.m); });
-$('aimant').onclick = aimant; $('axes').onclick = basculerAxes; $('ausol').onclick = poserAuSol; $('ouvrirfichiers').onclick = () => fichiers.ouvrir(); $('annuler').onclick = annuler; $('refaire').onclick = refaire;
-$('qlieu').oninput = listerLieux; $('qlieu').onkeydown = (e) => { const n = $('qlieu').value.match(/-?\d+(\.\d+)?/g)?.map(Number); if (e.key === 'Enter' && n?.length >= 2 && !/[a-z]{3}/i.test($('qlieu').value)) aller(n[0], n[1]).then(() => { if (n[2] !== undefined) { camera.position.set(0, (n[2] - O.z) / 100 + 2, 4); camera.lookAt(0, (n[2] - O.z) / 100, 0); } }); }; let pause; $('qobjet').oninput = () => { clearTimeout(pause); pause = setTimeout(chercher, 200); };
+document.querySelectorAll('.onglets button').forEach((b) => { b.onclick = () => { document.querySelectorAll('.onglets button').forEach((x) => { const on = x === b; x.setAttribute('aria-selected', on); $('p-' + x.dataset.p).classList.toggle('on', on); }); if (b.dataset.p === 'objets' && !$('objets').childElementCount) montrerSorte($('genreobjet').value); if (b.dataset.p === 'vivants' && !$('vivants').childElementCount) viv.lister(); if (b.dataset.p === 'lieux') dessinerPlan(); }; });
+document.querySelectorAll('#barre [data-m]').forEach((b) => { b.onclick = () => outil(b.dataset.m); });
+document.querySelectorAll('#axes [data-axes]').forEach((b) => { b.onclick = () => regler(b.dataset.axes); });
+$('pas').append(...PAS.map(([cm, deg], i) => el('option', { value: i, textContent: `${cm < 1 ? `${cm * 100} cm` : `${cm} m`}, ${deg}°` }))); $('pas').value = lire('atelier-pas', '2'); $('pas').onchange = () => { retenir('atelier-pas', $('pas').value); aimanter(true); c3.focus(); };
+garnir(); $('aimant').onclick = () => aimanter(); $('ausol').onclick = poserAuSol; $('hitbox').onclick = montrerHitbox; $('ajouter').onclick = () => ouvrirMenu($('ajouter'), menuAjouter()); $('nouveau').onclick = () => recommencer(); $('enregistrer').onclick = enregistrer; $('ouvrirfichiers').onclick = () => fichiers.ouvrir(); $('annuler').onclick = annuler; $('refaire').onclick = refaire;
+$('qlieu').oninput = listerLieux; $('qlieu').onkeydown = (e) => { const n = $('qlieu').value.match(/-?\d+(\.\d+)?/g)?.map(Number); if (e.key === 'Enter' && n?.length >= 2 && !/[a-z]{3}/i.test($('qlieu').value)) allerPoint(n); }; let pause; $('qobjet').oninput = () => { clearTimeout(pause); pause = setTimeout(chercher, 200); };
 $('carte').onchange = () => { carte = $('carte').value; listerLieux(); preparerPlan(); };
-$('rayon').onchange = surPlace;
+$('rayon').value = lire('atelier-rayon', '8000'); $('rayon').onchange = () => { retenir('atelier-rayon', $('rayon').value); return surPlace(); };
 $('portee').value = lire('atelier-portee', 'objet'); $('portee').onchange = () => { retenir('atelier-portee', $('portee').value); c3.focus(); };
 
 async function demarrer() {
   preparerAffichage(); appliquerAffichage();
-  sc.dessiner(); outil('translate'); document.querySelector('.onglets button').click(); rafraichir(true); requestAnimationFrame(boucle);
+  sc.dessiner(); outil('translate'); regler(axes); rafraichir(true); requestAnimationFrame(boucle);
   for (;;) {
     etat = await api('etat');
     $('vt').textContent = etat.erreur ? 'Impossible de lire le jeu' : etat.etape;
@@ -1334,11 +1512,11 @@ async function demarrer() {
     if (etat.pret) break;
     await new Promise((r) => setTimeout(r, 700));
   }
-  const l = await api('lieux'); lieux = l.lieux; cote = l.cote;
+  const l = await api('lieux'); lieux = l.lieux; cote = l.cote; monde.preparer().catch(() => {});
   const n = new Map(); for (const x of lieux) n.set(x.carte, (n.get(x.carte) || 0) + x.n);
   for (const [k] of [...n].sort((a, b) => (b[0] === 'Overland') - (a[0] === 'Overland') || a[0].localeCompare(b[0]))) $('carte').append(el('option', { value: k, textContent: k === 'Overland' ? 'Poudlard et ses environs' : propre(k) }));
   if (!n.has(carte)) carte = [...n.keys()][0]; $('carte').value = carte;
-  listerLieux(); preparerPlan(); $('voile').remove();
+  listerLieux(); $('voile').remove(); onglet('lieux'); preparerPlan();
   // Le dernier projet ouvert, sinon le plus recent : rien ne se perd entre deux lancements.
   const connus = await api('projets'), ancien = lire('atelier-projet', null), rouvrir = connus.find((p) => p.nom === ancien)?.nom ?? (ancien === '' ? null : connus[0]?.nom); if (rouvrir) { await ouvrir(rouvrir); return; }
   // On reprend la ou on s'etait arrete, sinon dans les rues de Pre-au-Lard.
@@ -1348,4 +1526,4 @@ async function demarrer() {
   if (d) await aller(d.x, d.y);
 }
 demarrer().catch((e) => { $('vt') ? ($('vt').textContent = 'Problème au démarrage', $('vd').textContent = e.message) : avis(e.message, true); });
-Object.assign(window, { atelier: { viv, kits, garder, envoyer, arret: false, M, camera, scene, modifs, index, lots, poses, niveaux, voir, caches, choisir, viser, aller, poserNeuf, etendre, boiteDe, centrer, elements, menage, formes, details, affiner, actif, enAttente, abandonner, prendreNiveaux, isoler, dansCadre, pivot, poignee, reprendre, get choix() { return choix; }, get enCours() { return enCours; }, versScene, versJeu, angles, quaternion, fiche, matrice, supprimer, dupliquer, annuler, refaire, rendu, sc, reperes, regard2, fichiers, visionneuse, ouTrouver, poserAuSol, habillerObjet, debuterRemplacement, remplacerPar, Mouvement } });
+Object.assign(window, { atelier: { viv, kits, garder, envoyer, arret: false, M, camera, scene, modifs, index, lots, poses, niveaux, voir, caches, choisir, viser, aller, poserNeuf, etendre, boiteDe, centrer, elements, menage, formes, details, affiner, actif, enAttente, abandonner, prendreNiveaux, isoler, dansCadre, pivot, poignee, reprendre, get choix() { return choix; }, get enCours() { return enCours; }, versScene, versJeu, angles, quaternion, fiche, matrice, supprimer, dupliquer, annuler, refaire, rendu, sc, reperes, regard2, fichiers, visionneuse, ouTrouver, poserAuSol, habillerObjet, debuterRemplacement, remplacerPar, Mouvement, monde, portes, hitbox, estMur, regler, outil, placerApercu, versArcane } });

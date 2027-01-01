@@ -6,8 +6,9 @@ Projet non officiel, sans lien avec les éditeurs du jeu ni avec Arcane MP. Aucu
 
 ## Ce qu'il fait
 
-- Se promener dans les lieux du jeu, filtrer ce qu'on voit : solides, décors, terrain, collisions, repères.
+- Voir tout le monde ouvert d'un coup, s'y promener, et filtrer ce qu'on voit : solides, décors, terrain, hitbox, repères.
 - Déplacer, tourner, masquer, dupliquer, remplacer un objet, un bâtiment ou un niveau entier.
+- Ouvrir et fermer des portes : celles du jeu pour tout le serveur, celles qu'on ajoute avec la touche F.
 - Placer personnages, créatures, ennemis, lumières, sons, effets, textes, zones et murs invisibles, avec des trajets tracés à la souris.
 - Créer des scènes sur une ligne de temps : objets qui apparaissent, bougent et disparaissent, avec des effets et des sons du jeu.
 - Enregistrer des kits réutilisables ; tout est gardé dans un brouillon avec historique.

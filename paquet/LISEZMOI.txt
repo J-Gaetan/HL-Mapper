@@ -1,15 +1,46 @@
 ATELIER DE CARTE {VERSION}
 
-Double-clique sur Atelier-de-carte.bat : l'editeur 3D s'ouvre dans ton navigateur. Laisse la fenetre noire ouverte.
+Double-clique sur Atelier-de-carte.bat : l'Atelier s'ouvre dans sa propre fenetre. Laisse la fenetre noire ouverte ;
+elle se ferme avec l'Atelier. Pour l'ouvrir dans ton navigateur habituel : Atelier-de-carte.bat editeur --navigateur
 Il lit ton installation de Hogwarts Legacy sans la modifier et sans lancer le jeu. Tout reste sur ton PC.
 Les modeles et textures du jeu appartiennent a leurs auteurs : garde-les pour ton travail de modding.
 
 Il faut .NET 10 Runtime x64 : https://dotnet.microsoft.com/download/dotnet/10.0
 
 TON TRAVAIL EST GARDE TOUT SEUL
-  Sans nom, ta carte vit dans le brouillon et se rouvre au prochain lancement. Bouton Projet : lui donner un nom,
+  Sans nom, ta carte vit dans le brouillon et se rouvre au prochain lancement. Menu Fichier : lui donner un nom,
   en ouvrir une autre, commencer une nouvelle carte, ou revenir a une version precedente.
   Une version est gardee toutes les cinq minutes de travail. Tout est dans sortie\projets.
+
+L'ECRAN
+  En haut, les menus et les outils : chaque icone dit son nom quand la souris s'arrete dessus.
+  A gauche : Objets (la bibliotheque), Monde (les lieux et le plan), Vivants, Affichage.
+  A droite : "Ma carte", la liste de ce que tu as place, modifie ou masque, puis les proprietes de ce qui est choisi.
+
+PLACER UN OBJET (onglet Objets)
+  Cherche, clique : le modele tourne en bas a gauche, avec sa taille. "Placer" le pose devant toi, ou glisse-le dans la
+  vue. L'etoile le range dans les favoris. Le globe dit ou le jeu le place.
+  "Seulement ce que le jeu place lui-meme" ecarte les modeles qui ne servent nulle part.
+
+DEPLACER, TOURNER, AGRANDIR
+  Global : les fleches suivent le monde. Local : elles suivent l'objet. Le bouton, ou la touche L, passe de l'un a
+  l'autre. Rouge = X, vert = Y, bleu = Z (la hauteur), comme dans le jeu. Pendant le geste, la distance s'affiche.
+  L'aimant (M) avance par pas : choisis le pas a cote.
+
+LA CARTE COMPLETE
+  Tout le monde ouvert s'affiche au loin, avec les copies allegees du jeu. Le detail se charge autour de toi.
+  Seul le detail se choisit et se modifie. Double-clic au loin : tu y vas. Calques > Carte complete pour la cacher.
+
+HITBOX (bouton Hitbox, touche H)
+  Orange : formes simples. Rouge : le modele lui-meme bloque. Violet : murs invisibles que le jeu pose sans modele.
+  Clique sur un mur violet, puis "Masquer en jeu", pour l'enlever.
+
+PORTES
+  Une porte du jeu laissee a sa place garde son fonctionnement. Choisis-la pour la tenir ouverte, fermee, fermee a cle
+  ou deverrouillee pour tout le monde, ou changer le niveau d'Alohomora demande.
+  Une porte deplacee, dupliquee ou ajoutee s'ouvre en jeu avec F, autour de ses gonds. Regle le sens, l'angle et la
+  fermeture toute seule ; "Essayer ici" la fait bouger devant toi. Pour une porte double, prends les deux battants.
+  Pour un autre objet, ou un modele a toi : Plus, puis "S'ouvre en jeu avec la touche F".
 
 VIVANTS (onglet Vivants)
   Personnages, creatures, ennemis, lumieres, sons, effets magiques, textes flottants, zones, murs invisibles, points.
@@ -23,15 +54,14 @@ VIVANTS (onglet Vivants)
 
 KITS
   Choisis plusieurs objets (et lumieres, personnages...), puis "Enregistrer comme kit" a droite.
-  Pour le reposer, dans n'importe quelle carte : onglet Objets, menu "Mes kits". Ils sont dans sortie\kits.
+  Pour le reposer, dans n'importe quelle carte : onglet Objets, "Kits". Ils sont dans sortie\kits.
 
 CHOISIR CE QUE TU VOIS (onglet Affichage)
-  Quatre vues toutes faites : solides + textures, solides seuls, collisions seules, solides + collisions.
+  Quatre vues toutes faites : solides + textures, solides seuls, hitbox seules, solides + hitbox.
   Puis chaque famille se coche : batiments, vegetation, rochers, terrain, chemins, eau, collisions, limites...
   Niveaux charges (IMAP) : coche ceux que tu veux voir. "Seul" cache tout le reste.
-  Collisions : orange = formes simples, rouge = le modele lui-meme bloque.
 
-PRENDRE UN ENSEMBLE (menu "Clic" au-dessus de la vue)
+PRENDRE UN ENSEMBLE (menu "Clic" en haut a gauche de la vue)
   un objet, ce qui se touche, le niveau (IMAP), le batiment ou lieu entier, tous les memes modeles.
   Double-clic : le lieu entier. Clic gauche glisse : un cadre. Maj : ajouter.
   Une selection par ensemble prend ce qui est affiche : cache la vegetation si tu ne veux pas l'emporter.
@@ -45,11 +75,11 @@ REPERES DU JEU (onglet Affichage)
   Lumieres, sons, effets, places de personnages, creatures, coffres, missions, portes, trajets, zones, points.
   Coche un genre, puis clique sur une icone pour savoir ce que c'est, copier sa position ou masquer l'objet.
 
-VUE (onglet Affichage, et boutons au-dessus de la vue)
+VUE (menu Vue, onglet Affichage)
   Dessus (O) : vu de dessus, plafonds coupes. A pied (P) : marcher dans la carte, avec les murs.
   Couper au-dessus du sol, heure du jour, lampes du jeu.
 
-FICHIERS DU JEU (bouton en haut)
+FICHIERS DU JEU (menu Fichier)
   Parcours les archives, cherche un fichier, regarde un modele ou une texture, enregistre en .glb ou en PNG.
   "Ou ailleurs ?" sur un objet choisi : tous les endroits du monde ou ce modele est pose.
   Matieres : "Changer" remplace la matiere d'un objet. Onglet Objets, "Animes" : creatures et personnages.
@@ -57,7 +87,7 @@ FICHIERS DU JEU (bouton en haut)
 SCENES (bouton Scenes, en haut)
   Une scene, c'est un moment ou ta carte s'anime : des objets apparaissent, bougent ou disparaissent, avec des effets
   et des sons. Elle se regle sur une ligne de temps, en bas de la vue.
-  Onglet Lieux : cherche "dada", puis "Entrer : DADA 3 Classroom" pour arriver dans la salle de DCFM.
+  Onglet Monde : cherche "dada", puis "Entrer : DADA 3 Classroom" pour arriver dans la salle de DCFM.
   La grotte de la salle des cartes n'apparait que si tu la demandes : cherche "sanctum".
   1. "Nouvelle scene" : donne-lui un nom. Le curseur rouge est a 0 : c'est la carte au depart.
   2. Faire apparaitre un objet : clique dessus dans la vue, puis "Faire apparaitre" (grandir, tomber du ciel, sortir du
@@ -79,7 +109,7 @@ SCENES (bouton Scenes, en haut)
   Depuis un script : Exports.get("<nom>", "map").setScene("Salle de duel", "Fin")
   Les lumieres changent en douceur et les personnages marchent, mais sans points au milieu.
   Le jeu pose des murs invisibles sous certains meubles : ils partent avec ce que tu deplaces ou masques (Reglages).
-  Les objets d'une scene sont des copies : on ne peut plus s'asseoir a un pupitre ni ouvrir une porte copiee.
+  Les objets d'une scene sont des copies : on ne peut plus s'asseoir a un pupitre, et une porte y suit la scene.
   Un objet ne peut servir que dans une seule scene.
 
 EXPORTER
@@ -97,15 +127,17 @@ ARCANE MP
     Sur une autre machine (serveur dedie), en SFTP / SSH : adresse, utilisateur et dossier resources, puis "Tester la
     connexion". La premiere fois, "Installer la cle" ouvre une fenetre ou tu tapes ton mot de passe : l'Atelier ne le
     voit pas. La cle est rangee dans le dossier .ssh de ton compte Windows.
-  Bouton "Envoyer" : la carte part sur le serveur. La premiere fois, tape dans sa console : refresh, puis ensure <nom>.
-  Ensuite "Envoyer" suffit : le serveur la recharge tout seul en une seconde, sans deconnecter personne, et
+  Bouton "Envoyer au serveur" : la premiere fois, tape dans sa console : refresh, puis ensure <nom>.
+  Ensuite ce bouton suffit : le serveur la recharge tout seul en une seconde, sans deconnecter personne, et
   l'Atelier affiche ce que le serveur a vraiment place, ou refuse.
   En jeu : /<nom> check dit ce qui s'affiche vraiment, /<nom> recharger relit la carte.
 
 CLAVIER
   Clic droit maintenu     regarder autour           Z Q S D    se deplacer (Maj : plus vite)
   A / E                   descendre / monter        Molette    avancer ; avec clic droit : vitesse
-  1 2 3                   deplacer, tourner, taille Suppr      masquer ou supprimer
+  V 1 2 3                 choisir, deplacer, tourner, taille
+  L                       poignees global / local   M          aimant
+  H                       hitbox                    Suppr      masquer ou supprimer
   Ctrl+D                  dupliquer                 Ctrl+C/X/V copier, couper, coller
   Ctrl+Z / Y              annuler, retablir         F          centrer sur la selection
   G                       poser au sol              Entree     finir un trajet
@@ -114,6 +146,5 @@ CLAVIER
 
 A SAVOIR
   Un objet compose suit en entier, mais pas ses lumieres, ses sons ni ses animations.
-  Le sol s'affiche en vert uni : ses textures ne sont pas encore lues.
-  Les cinematiques, missions, decors de fete et copies lointaines ne sont pas affiches.
+  Les cinematiques, missions et decors de fete ne sont pas affiches.
   Mode texte : ouvre une invite dans ce dossier et tape   Atelier-de-carte.bat console

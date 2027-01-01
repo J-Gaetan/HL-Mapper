@@ -12,4 +12,4 @@ if errorlevel 1 (
 rem Une mise a jour deposee pendant que l'Atelier etait ouvert s'installe ici.
 if exist "programme\AtelierDeCarte-nouveau.dll" move /y "programme\AtelierDeCarte-nouveau.dll" "programme\AtelierDeCarte.dll" >nul 2>nul
 dotnet "%~dp0programme\AtelierDeCarte.dll" %*
-if "%~1"=="" pause
+if errorlevel 1 if "%~1"=="" pause
