@@ -1,0 +1,655 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace HLExtracteur.Natif;
+
+/// <summary>Un sommet tel que la carte graphique le lit : 24 octets.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct Sommet { public float X, Y, Z; public uint Normale; public float U, V; }
+
+/// <summary>Place d'un objet : position en metres (X, Z, Y du jeu), rotation, taille.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct Instance { public Vector3 P; public uint Groupe; public Quaternion Q; public Vector3 E; public uint Lot; }
+
+public sealed record Partie(int Debut, int Nombre, string Matiere, int Numero);
+
+/// <summary>Un modele a un niveau de detail, pret a partir vers la carte graphique.</summary>
+public sealed class Maillage
+{
+    public Sommet[] Sommets = [];
+    public uint[] Indices = [];
+    public Partie[] Parties = [];
+    public Vector3 Bas, Haut;
+    public int Detail, Details = 1;
+    // Place dans les grands tampons.
+    public int Page = -1, PremierSommet, PremierIndice;
+    public int NbSommets, NbIndices;
+    /// <summary>Une fois sur la carte graphique, la copie en memoire ne sert plus.</summary>
+    public void Alleger() { if (Page >= 0) (Sommets, Indices) = ([], []); }
+}
+
+/// <summary>Un modele et ce qui en est charge. Niveau 3 : sa hitbox.</summary>
+public sealed class Modele(string chemin)
+{
+    public readonly string Chemin = chemin;
+    public readonly Maillage?[] Niveaux = new Maillage?[4];
+    public int Details = 3; // combien il en existe, connu au premier chargement
+    public bool Rate, HitboxVue;
+    public Vector4 Boule; // centre et rayon, dans son repere
+    // Tenu par le chargeur.
+    public float Distance = float.MaxValue;
+    public int Voulu = 3, Demandes, Absents; // Absents : niveaux que les fichiers n'ont pas
+    public long VuA;
+    public int Poses; // objets poses qui l'emploient
+}
+
+public enum Genre { Opaque, Decoupe, Marque, Transparent, Hitbox, Rien }
+
+/// <summary>Une matiere du jeu et ses textures une fois chargees.</summary>
+public sealed class MatiereNative(int numero)
+{
+    public readonly int Numero = numero;
+    public Matiere? Jeu;
+    public Genre Genre = Genre.Opaque;
+    public Vector3 Teinte = new(.45f, .42f, .36f);
+    public TextureNative? Couleur, Opacite;
+    public bool AlphaDansCouleur, Prete;
+    public object? Suivi; // tenu par le chargeur
+}
+
+public sealed class TextureNative { public Etagere Etagere = null!; public int Couche; }
+
+/// <summary>Des textures de meme format et de meme taille, empilees : on dessine des centaines d'objets sans changer de texture.</summary>
+public sealed class Etagere
+{
+    public uint Texture; public int Couches; public readonly Stack<int> Libres = new();
+    public int Numero; public long ParCouche;
+}
+
+/// <summary>Un niveau de texture : largeur, hauteur, octets.</summary>
+public sealed record ImageBrute(uint Format, bool Compressee, (int L, int H, byte[] D)[] Niveaux);
+
+/// <summary>Des objets identiques, a la couleur pres.</summary>
+public sealed class Groupe(int numero, Modele modele, string habits, int famille, bool loin, bool bloque)
+{
+    public readonly int Numero = numero;
+    public readonly Modele Modele = modele;
+    public readonly string Habits = habits;
+    public readonly int Famille = famille;
+    public readonly bool Loin = loin, Bloque = bloque;
+    public readonly Dictionary<int, string> Par = habits.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(h => h.Split('=', 2)).Where(h => h.Length == 2 && int.TryParse(h[0], out _)).GroupBy(h => int.Parse(h[0])).ToDictionary(g => g.Key, g => g.First()[1]);
+    public int Total;
+    /// <summary>Matieres de chaque partie, retrouvees une fois pour toutes.</summary>
+    public readonly (Maillage De, MatiereNative[] Parties)[] Matieres = new (Maillage, MatiereNative[])[3];
+}
+
+/// <summary>
+/// Dessine le monde. Tout est range dans quelques grands tampons ; chaque image, la carte graphique choisit elle-meme ce qui se voit et a quel niveau de detail,
+/// puis dessine tout en quelques centaines d'appels, quel que soit le nombre d'objets.
+/// </summary>
+public sealed unsafe class Moteur : IDisposable
+{
+    private const int ParSommet = 24, PageSommets = 5 << 20, PageIndices = 20 << 20;
+    private sealed class Page { public uint Vao, Sommets, Indices; public Reserve S = null!, I = null!; }
+    [StructLayout(LayoutKind.Sequential)] private struct GroupeGpu { public Vector4 Boule; public uint Debut, Total, Carte, Famille; }
+    [StructLayout(LayoutKind.Sequential)] private struct Commande { public uint N, Instances, Premier; public int Base; public uint Debut, Matiere, Compteur, Seau; }
+    [StructLayout(LayoutKind.Sequential)] private struct MatiereGpu { public Vector4 Teinte; public uint Couleur, Opacite, Drapeaux, Rien; public Vector4 M0, M1, M2, M3; }
+    private readonly record struct Seau(Genre Genre, bool Loin, int Page, int Couleur, int Opacite);
+
+    private readonly List<Page> _pages = [];
+    private readonly Reserve _places = new(1 << 20);
+    private uint _instances, _lots, _groupesGpu, _compteurs, _visibles, _source, _sortie, _rang, _blocs, _parSeau, _seaux, _matieres;
+    private int _tailleLots = 1 << 16, _tailleMatieres, _tailleGroupes, _tailleVisibles, _tailleCommandes, _tailleSeaux;
+    private uint[] _etatLots = new uint[1 << 16];
+    private readonly Stack<int> _lotsLibres = new();
+    private int _lotSuivant;
+
+    public readonly List<Groupe> Groupes = [];
+    public readonly List<MatiereNative> Matieres = [];
+    private readonly List<Etagere> _etageres = [];
+    private readonly Dictionary<(uint, int, int, int), List<Etagere>> _parTaille = [];
+    private readonly Etagere _blanche;
+    private (Seau Cle, int Debut, int Fin)[] _liste = [];
+    private int _nbCommandes;
+    public bool ARanger = true, MatieresChangees = true;
+
+    private readonly uint _trier, _tasser, _ciel, _fin, _pyramide, _videVao, _couverture;
+    private readonly uint[] _dessiner = new uint[10];
+    private readonly Dictionary<(uint, string), int> _u = [];
+    private readonly bool _compter;
+
+    // Images
+    private int _l, _h, _echantillons = -1;
+    private uint _fbo, _couleur, _profondeur, _fboSimple, _couleurSimple, _profondeurSimple, _hiz;
+    private int _hizL, _hizH, _hizN;
+    private bool _hizPret;
+    private Matrix4x4 _vueAvant; private Vector3 _oeilAvant;
+    private readonly uint[] _chronos = new uint[4]; private int _tour;
+
+    // Reglages
+    public int Echantillons = 4;
+    public float Finesse = 1, Fov = 60, Pres = .05f, Clarte = 1, Brume = 8000;
+    public bool Occlusion = true, Textures = true, Solides = true, Hitbox, LointainVisible = true, FilDeFer;
+    public readonly bool[] Familles = [true, true, true, true, true, true, true, true];
+
+    // Mesures
+    public double MsGpu, MsRangement;
+    public int Appels, CommandesVues;
+    public int CommandesTotal => _nbCommandes;
+    public long OctetsGeometrie, OctetsTextures, OctetsReserves, Triangles;
+    public int ObjetsPoses => _places.Pris;
+
+    public Moteur()
+    {
+        var ext = Gl.Extensions();
+        if (!ext.Contains("GL_ARB_shader_draw_parameters")) throw new Probleme("Ta carte graphique ou son pilote est trop ancien pour l'application : il faut OpenGL 4.6. Mets le pilote a jour, ou garde la version dans la fenetre web.");
+        _compter = ext.Contains("GL_ARB_indirect_parameters") && !Gl.Manquantes.Contains("glMultiDrawElementsIndirectCount");
+        Gl.ClipControl(0x8CA1, 0x935F);
+        Gl.PixelStorei(0x0CF5, 1);
+        Gl.Enable(0x8DB9); // couleurs enregistrees comme l'ecran les attend
+        _trier = Gl.Programme("tri", (Gl.COMPUTE, Nuanceurs.Trier));
+        _tasser = Gl.Programme("tassage", (Gl.COMPUTE, Nuanceurs.Tasser));
+        _pyramide = Gl.Programme("pyramide", (Gl.COMPUTE, Nuanceurs.Pyramide));
+        _ciel = Gl.Programme("ciel", (Gl.VERTEX, Nuanceurs.PleinEcran), (Gl.FRAGMENT, Nuanceurs.Ciel));
+        _fin = Gl.Programme("fin", (Gl.VERTEX, Nuanceurs.PleinEcran), (Gl.FRAGMENT, Nuanceurs.Fin));
+        for (var g = 0; g < 10; g++) _dessiner[g] = Gl.Programme($"dessin {g}", (Gl.VERTEX, Nuanceurs.Sommets), (Gl.FRAGMENT, Nuanceurs.Pixels(g % 5, g >= 5)));
+        uint v; Gl.CreateVertexArrays(1, &v); _videVao = v;
+        _instances = Neuf((long) _places.Taille * sizeof(Instance));
+        _lots = Neuf(_tailleLots * 4);
+        _couverture = Gl.Texture(0x0DE1); Gl.TextureStorage2D(_couverture, 1, 0x8229, 1024, 1024); Gl.TextureParameteri(_couverture, 0x2801, 0x2600); Gl.TextureParameteri(_couverture, 0x2800, 0x2600);
+        fixed (uint* q = _chronos) Gl.CreateQueries(0x88BF, 4, q);
+        _blanche = Ranger(new ImageBrute(0x8058, false, [(1, 1, [255, 255, 255, 255])])).Etagere;
+    }
+
+    private static uint Neuf(long octets) { var b = Gl.Tampon(); Gl.NamedBufferStorage(b, (nint) Math.Max(64, octets), null, 0x100); return b; }
+    private int U(uint p, string nom) { if (!_u.TryGetValue((p, nom), out var l)) _u[(p, nom)] = l = Gl.Uniforme(p, nom); return l; }
+
+    // ---------------------------------------------------------------- geometrie
+
+    public void Poser(Maillage m)
+    {
+        if (m.Page >= 0 || m.Indices.Length == 0) return;
+        for (var k = 0; ; k++)
+        {
+            if (k == _pages.Count) _pages.Add(Ouvrir(Math.Max(PageSommets, m.Sommets.Length), Math.Max(PageIndices, m.Indices.Length)));
+            var p = _pages[k];
+            var s = p.S.Prendre(m.Sommets.Length);
+            if (s < 0) continue;
+            var i = p.I.Prendre(m.Indices.Length);
+            if (i < 0) { p.S.Rendre(s, m.Sommets.Length); continue; }
+            (m.Page, m.PremierSommet, m.PremierIndice, m.NbSommets, m.NbIndices) = (k, s, i, m.Sommets.Length, m.Indices.Length);
+            fixed (Sommet* d = m.Sommets) Gl.NamedBufferSubData(p.Sommets, (nint) s * ParSommet, (nint) m.Sommets.Length * ParSommet, d);
+            fixed (uint* d = m.Indices) Gl.NamedBufferSubData(p.Indices, (nint) i * 4, (nint) m.Indices.Length * 4, d);
+            OctetsGeometrie += Poids(m);
+            return;
+        }
+    }
+
+    public static long Poids(Maillage m) => (long) m.NbSommets * ParSommet + (long) m.NbIndices * 4;
+
+    public void Retirer(Maillage m)
+    {
+        if (m.Page < 0) return;
+        _pages[m.Page].S.Rendre(m.PremierSommet, m.NbSommets);
+        _pages[m.Page].I.Rendre(m.PremierIndice, m.NbIndices);
+        OctetsGeometrie -= Poids(m);
+        m.Page = -1;
+        ARanger = true;
+    }
+
+    private Page Ouvrir(int sommets, int indices)
+    {
+        var p = new Page { S = new Reserve(sommets), I = new Reserve(indices), Sommets = Neuf((long) sommets * ParSommet), Indices = Neuf((long) indices * 4) };
+        OctetsReserves += (long) sommets * ParSommet + (long) indices * 4;
+        uint v; Gl.CreateVertexArrays(1, &v); p.Vao = v;
+        Gl.VertexArrayVertexBuffer(v, 0, p.Sommets, 0, ParSommet);
+        Gl.VertexArrayElementBuffer(v, p.Indices);
+        for (uint a = 0; a < 3; a++) { Gl.EnableVertexArrayAttrib(v, a); Gl.VertexArrayAttribBinding(v, a, 0); }
+        Gl.VertexArrayAttribFormat(v, 0, 3, 0x1406, 0, 0);
+        Gl.VertexArrayAttribFormat(v, 1, 4, 0x1400, 1, 12);
+        Gl.VertexArrayAttribFormat(v, 2, 2, 0x1406, 0, 16);
+        return p;
+    }
+
+    // ---------------------------------------------------------------- textures
+
+    private static int Octets(uint format, int l, int h) => format switch
+    {
+        0x8C4D or 0x83F1 or 0x8DBB => Math.Max(1, (l + 3) / 4) * Math.Max(1, (h + 3) / 4) * 8, // BC1, BC4
+        0x8C4E or 0x8C4F or 0x8E8D or 0x8E8C or 0x83F2 or 0x83F3 => Math.Max(1, (l + 3) / 4) * Math.Max(1, (h + 3) / 4) * 16, // BC2, BC3, BC7
+        _ => l * h * 4,
+    };
+
+    public TextureNative Ranger(ImageBrute i)
+    {
+        var (l, h, _) = i.Niveaux[0];
+        var cle = (i.Format, l, h, i.Niveaux.Length);
+        if (!_parTaille.TryGetValue(cle, out var rangee)) _parTaille[cle] = rangee = [];
+        var e = rangee.FirstOrDefault(x => x.Libres.Count > 0);
+        if (e is null)
+        {
+            var poids = i.Niveaux.Sum(n => (long) Octets(i.Format, n.L, n.H));
+            // Chaque etagere pese au plus 24 Mo, et la premiere d'une taille rare reste petite.
+            var couches = (int) Math.Clamp((24L << 20) / poids, 1, rangee.Count == 0 ? 16 : rangee.Count == 1 ? 64 : 512);
+            e = new Etagere { Texture = Gl.Texture(0x8C1A), Couches = couches, Numero = _etageres.Count, ParCouche = poids };
+            Gl.TextureStorage3D(e.Texture, i.Niveaux.Length, i.Format, l, h, couches);
+            Gl.TextureParameteri(e.Texture, 0x2801, i.Niveaux.Length > 1 ? 0x2703 : 0x2601);
+            Gl.TextureParameteri(e.Texture, 0x2800, 0x2601);
+            Gl.TextureParameterf(e.Texture, 0x84FE, 4);
+            if (i.Format == 0x8DBB) { Gl.TextureParameteri(e.Texture, 0x8E43, 0x1903); Gl.TextureParameteri(e.Texture, 0x8E44, 0x1903); } // une seule couche : du gris
+            for (var k = couches - 1; k >= 0; k--) e.Libres.Push(k);
+            _etageres.Add(e); OctetsReserves += poids * couches;
+            rangee.Add(e);
+        }
+        var c = e.Libres.Pop();
+        for (var n = 0; n < i.Niveaux.Length; n++)
+        {
+            var (x, y, d) = i.Niveaux[n];
+            fixed (byte* o = d)
+                if (i.Compressee) Gl.CompressedTextureSubImage3D(e.Texture, n, 0, 0, c, x, y, 1, i.Format, Octets(i.Format, x, y), o);
+                else Gl.TextureSubImage3D(e.Texture, n, 0, 0, c, x, y, 1, 0x1908, 0x1401, o);
+        }
+        OctetsTextures += e.ParCouche;
+        return new TextureNative { Etagere = e, Couche = c };
+    }
+
+    public void Retirer(TextureNative t) { t.Etagere.Libres.Push(t.Couche); OctetsTextures -= t.Etagere.ParCouche; }
+
+    // ---------------------------------------------------------------- objets et lots
+
+    public MatiereNative NouvelleMatiere() { var m = new MatiereNative(Matieres.Count); Matieres.Add(m); MatieresChangees = true; return m; }
+    public Groupe NouveauGroupe(Modele modele, string habits, int famille, bool loin, bool bloque) { var g = new Groupe(Groupes.Count, modele, habits, famille, loin, bloque); Groupes.Add(g); ARanger = true; return g; }
+
+    public int NouveauLot(bool loin)
+    {
+        var n = _lotsLibres.Count > 0 ? _lotsLibres.Pop() : _lotSuivant++;
+        if (n >= _tailleLots)
+        {
+            Array.Resize(ref _etatLots, _tailleLots *= 2);
+            var b = Neuf(_tailleLots * 4); Gl.CopyNamedBufferSubData(_lots, b, 0, 0, _tailleLots * 2); Gl.Jeter(_lots); _lots = b;
+        }
+        Montrer(n, false, loin);
+        return n;
+    }
+
+    public void Montrer(int lot, bool visible, bool loin)
+    {
+        var v = (visible ? 1u : 0u) | (loin ? 2u : 0u);
+        _etatLots[lot] = v;
+        Gl.NamedBufferSubData(_lots, lot * 4, 4, &v);
+    }
+
+    /// <summary>Pose des objets et rend leur place, a garder pour les retirer.</summary>
+    public int Ajouter(Instance[] l)
+    {
+        if (l.Length == 0) return 0;
+        var d = _places.Prendre(l.Length);
+        if (d < 0)
+        {
+            var avant = _places.Taille;
+            _places.Agrandir(Math.Max(avant * 2, avant + l.Length));
+            var b = Neuf((long) _places.Taille * sizeof(Instance)); Gl.CopyNamedBufferSubData(_instances, b, 0, 0, (nint) avant * sizeof(Instance)); Gl.Jeter(_instances); _instances = b;
+            d = _places.Prendre(l.Length);
+        }
+        fixed (Instance* p = l) Gl.NamedBufferSubData(_instances, (nint) d * sizeof(Instance), (nint) l.Length * sizeof(Instance), p);
+        foreach (var i in l) { var g = Groupes[(int) i.Groupe]; g.Total++; g.Modele.Poses++; }
+        _dernier = Math.Max(_dernier, d + l.Length);
+        ARanger = true;
+        return d;
+    }
+    private int _dernier;
+
+    public void Enlever(int lot, int debut, Instance[] l)
+    {
+        if (l.Length > 0)
+        {
+            var rien = uint.MaxValue;
+            Gl.ClearNamedBufferSubData(_instances, 0x8236, (nint) debut * sizeof(Instance), (nint) l.Length * sizeof(Instance), 0x8D94, 0x1405, &rien);
+            _places.Rendre(debut, l.Length);
+            foreach (var i in l) { var g = Groupes[(int) i.Groupe]; g.Total--; g.Modele.Poses--; }
+        }
+        Montrer(lot, false, false);
+        _lotsLibres.Push(lot);
+        ARanger = true;
+    }
+
+    public void Couvrir(byte[] cases) { fixed (byte* p = cases) Gl.TextureSubImage2D(_couverture, 0, 0, 0, 1024, 1024, 0x1903, 0x1401, p); }
+
+    // ---------------------------------------------------------------- rangement : des groupes aux commandes de dessin
+
+    /// <summary>Donne les matieres d'un modele. Null tant que le choix peut encore changer : on redemande au prochain rangement.</summary>
+    public Func<Groupe, Maillage, (MatiereNative[] L, bool Sur)> Habiller = null!;
+    public Action<MatiereNative> Servir = null!;
+    public MatiereNative MatiereHitbox = null!, MatierePrecise = null!, MatiereMur = null!;
+
+    private void Ranger()
+    {
+        ARanger = false;
+        var groupes = new GroupeGpu[Math.Max(1, Groupes.Count)];
+        _seauxVus.Clear(); _nouvelles.Clear(); var ordres = _ordres; ordres.Clear();
+        uint debut = 0;
+        for (var n = 0; n < Groupes.Count; n++)
+        {
+            var g = Groupes[n];
+            ref var e = ref groupes[n];
+            if (g.Total == 0) continue;
+            var m = g.Modele;
+            (e.Boule, e.Debut, e.Total, e.Famille) = (m.Boule, debut, (uint) g.Total, (uint) g.Famille);
+            var visible = Familles[g.Famille] && (g.Loin ? LointainVisible : true);
+            uint carte = 0;
+            if (Solides && visible && g.Famille != 7)
+            {
+                // Pour chaque niveau voulu, le plus proche qui soit charge : d'abord plus fin, sinon plus leger.
+                int un = -1;
+                for (var v = 0; v < 3; v++)
+                {
+                    var k = -1;
+                    for (var ecart = 0; ecart < 3 && k < 0; ecart++)
+                        if (v - ecart >= 0 && m.Niveaux[v - ecart] is { Page: >= 0 }) k = v - ecart; else if (v + ecart < 3 && m.Niveaux[v + ecart] is { Page: >= 0 }) k = v + ecart;
+                    if (k >= 0) { carte |= (uint) k << (v * 2); un = k; }
+                }
+                if (un >= 0) carte |= 64 | 256;
+            }
+            if (Hitbox && g.Bloque && !g.Loin && m.Niveaux[3] is { Page: >= 0 }) carte |= 64 | 128;
+            e.Carte = carte;
+            if ((carte & 64) == 0) continue;
+            var servis = (carte & 256) != 0 ? 1u << (int) (carte & 3) | 1u << (int) (carte >> 2 & 3) | 1u << (int) (carte >> 4 & 3) : 0;
+            if ((carte & 128) != 0) servis |= 8;
+            for (var k = 0; k < 4; k++)
+            {
+                if ((servis >> k & 1) == 0) continue;
+                var l = m.Niveaux[k]!;
+                MatiereNative[]? mats = null;
+                if (k < 3 && !ReferenceEquals(g.Matieres[k].De, l)) { (mats, var sur) = Habiller(g, l); if (sur) g.Matieres[k] = (l, mats); }
+                else if (k < 3) mats = g.Matieres[k].Parties;
+                for (var q = 0; q < l.Parties.Length; q++)
+                {
+                    var p = l.Parties[q];
+                    var mat = mats is null ? p.Matiere switch { "precise" => MatierePrecise, "mur" => MatiereMur, _ => MatiereHitbox } : mats[q];
+                    if (mats is not null) Servir(mat);
+                    if (mat.Genre == Genre.Rien) continue;
+                    var s = new Seau(mat.Genre, g.Loin, l.Page, mat.Couleur?.Etagere.Numero ?? 0, mat.Opacite?.Etagere.Numero ?? 0);
+                    var ordre = (ulong) s.Genre << 58 | (ulong) (s.Loin ? 1 : 0) << 57 | (ulong) (uint) s.Page << 48 | (ulong) (uint) s.Couleur << 24 | (uint) s.Opacite;
+                    ordres.Add(ordre); _seauxVus[ordre] = s;
+                    _nouvelles.Add(new Commande { N = (uint) p.Nombre, Premier = (uint) (l.PremierIndice + p.Debut), Base = l.PremierSommet, Debut = debut + (uint) k * (uint) g.Total, Matiere = (uint) mat.Numero, Compteur = (uint) (n * 4 + k) });
+                }
+            }
+            debut += (uint) g.Total * 4;
+        }
+        var cles = ordres.ToArray(); var rangs = new int[cles.Length];
+        for (var i = 0; i < rangs.Length; i++) rangs[i] = i;
+        Array.Sort(cles, rangs);
+        var cmds = new Commande[cles.Length];
+        var seaux = new List<(Seau Cle, int Debut, int Fin)>();
+        for (var i = 0; i < cmds.Length; i++)
+        {
+            if (i == 0 || cles[i] != cles[i - 1]) { if (seaux.Count > 0) seaux[^1] = seaux[^1] with { Fin = i }; seaux.Add((_seauxVus[cles[i]], i, cmds.Length)); }
+            cmds[i] = _nouvelles[rangs[i]];
+            cmds[i].Seau = (uint) seaux.Count - 1;
+        }
+        _liste = [.. seaux];
+        _nbCommandes = cmds.Length;
+
+        if (_tailleGroupes < groupes.Length) { _tailleGroupes = groupes.Length * 3 / 2 + 256; Refaire(ref _groupesGpu, (long) _tailleGroupes * sizeof(GroupeGpu)); Refaire(ref _compteurs, (long) _tailleGroupes * 16); }
+        fixed (GroupeGpu* p = groupes) Gl.NamedBufferSubData(_groupesGpu, 0, (nint) groupes.Length * sizeof(GroupeGpu), p);
+        if (_tailleVisibles < debut || _visibles == 0) { _tailleVisibles = (int) (debut * 3 / 2) + 1024; Refaire(ref _visibles, (long) _tailleVisibles * 4); }
+        if (_tailleCommandes < cmds.Length + 512 || _source == 0)
+        {
+            _tailleCommandes = cmds.Length * 3 / 2 + 1024;
+            Refaire(ref _source, (long) _tailleCommandes * sizeof(Commande)); Refaire(ref _sortie, (long) _tailleCommandes * sizeof(Commande)); Refaire(ref _rang, (long) _tailleCommandes * 4 + 2048); Refaire(ref _blocs, _tailleCommandes / 64 + 1024);
+        }
+        if (cmds.Length > 0) fixed (Commande* p = cmds) Gl.NamedBufferSubData(_source, 0, (nint) cmds.Length * sizeof(Commande), p);
+        if (_tailleSeaux < _liste.Length || _seaux == 0) { _tailleSeaux = _liste.Length * 3 / 2 + 64; Refaire(ref _seaux, _tailleSeaux * 8); Refaire(ref _parSeau, _tailleSeaux * 4); }
+        var bornes = _liste.SelectMany(s => new[] { (uint) s.Debut, (uint) s.Fin }).ToArray();
+        if (bornes.Length > 0) fixed (uint* p = bornes) Gl.NamedBufferSubData(_seaux, 0, bornes.Length * 4, p);
+    }
+
+    private readonly List<ulong> _ordres = []; private readonly List<Commande> _nouvelles = []; private readonly Dictionary<ulong, Seau> _seauxVus = [];
+
+    private static void Refaire(ref uint b, long octets) { if (b != 0) Gl.Jeter(b); b = Neuf(octets); }
+
+    /// <summary>Pour les essais : duree moyenne d'un rangement, sans rien d'autre autour.</summary>
+    public double Chronometrer() { Gl.Finish(); var t = System.Diagnostics.Stopwatch.StartNew(); for (var i = 0; i < 20; i++) Ranger(); Gl.Finish(); return t.Elapsed.TotalMilliseconds / 20; }
+
+    private void EnvoyerMatieres()
+    {
+        MatieresChangees = false;
+        var l = new MatiereGpu[Math.Max(1, Matieres.Count)];
+        for (var i = 0; i < Matieres.Count; i++)
+        {
+            var m = Matieres[i]; var j = m.Jeu;
+            uint f = 0;
+            if (m.Couleur is not null) f |= 1;
+            if (m.Opacite is not null) f |= 2 | (uint) (j?.Canal switch { "g" => 1, "b" => 2, "a" => 3, _ => 0 }) << 8;
+            if (m.AlphaDansCouleur) f |= 32;
+            if (j?.Inverse == true) f |= 64;
+            if (j?.Motif is { Length: >= 12 } t && m.Couleur is not null) { f |= 4; (l[i].M0, l[i].M1, l[i].M2, l[i].M3) = (new(t[0], t[1], t[2], 0), new(t[3], t[4], t[5], 0), new(t[6], t[7], t[8], 0), new(t[9], t[10], t[11], 0)); }
+            else if (j?.Iris is { } r) { f |= 16; l[i].M0 = new(MathF.Min(1, r[0] * 2.2f), MathF.Min(1, r[1] * 2.2f), MathF.Min(1, r[2] * 2.2f), 0); }
+            if (j?.Gris == true) f |= 8;
+            l[i].M3.W = m.Genre switch { Genre.Transparent => m.Opacite is not null || m.AlphaDansCouleur ? 1 : .5f, Genre.Marque => m.Prete ? m.Opacite is not null || m.AlphaDansCouleur ? 1 : .5f : 0, Genre.Hitbox => .45f, _ => 1 };
+            l[i].Teinte = new(m.Teinte, MathF.Max(.05f, j?.Seuil ?? .333f));
+            (l[i].Couleur, l[i].Opacite, l[i].Drapeaux) = ((uint) (m.Couleur?.Couche ?? 0), (uint) (m.Opacite?.Couche ?? 0), f);
+        }
+        if (_tailleMatieres < l.Length || _matieres == 0) { _tailleMatieres = l.Length * 3 / 2 + 256; Refaire(ref _matieres, (long) _tailleMatieres * sizeof(MatiereGpu)); }
+        fixed (MatiereGpu* p = l) Gl.NamedBufferSubData(_matieres, 0, (nint) l.Length * sizeof(MatiereGpu), p);
+    }
+
+    // ---------------------------------------------------------------- une image
+
+    private void Dimensionner(int l, int h)
+    {
+        if (_l == l && _h == h && _echantillons == Echantillons) return;
+        if (_l > 0) { uint a = _couleur, b = _profondeur, c = _fbo, d = _fboSimple; Gl.DeleteRenderbuffers(1, &a); Gl.DeleteRenderbuffers(1, &b); Gl.DeleteFramebuffers(1, &c); Gl.DeleteFramebuffers(1, &d); Gl.JeterTexture(_couleurSimple); Gl.JeterTexture(_profondeurSimple); Gl.JeterTexture(_hiz); }
+        (_l, _h, _echantillons, _hizPret) = (l, h, Echantillons, false);
+        uint v;
+        Gl.CreateRenderbuffers(1, &v); _couleur = v; Gl.NamedRenderbufferStorageMultisample(v, Echantillons, 0x8C43, l, h);
+        Gl.CreateRenderbuffers(1, &v); _profondeur = v; Gl.NamedRenderbufferStorageMultisample(v, Echantillons, 0x8CAC, l, h);
+        Gl.CreateFramebuffers(1, &v); _fbo = v; Gl.NamedFramebufferRenderbuffer(v, 0x8CE0, 0x8D41, _couleur); Gl.NamedFramebufferRenderbuffer(v, 0x8D00, 0x8D41, _profondeur);
+        _couleurSimple = Gl.Texture(0x0DE1); Gl.TextureStorage2D(_couleurSimple, 1, 0x8C43, l, h);
+        _profondeurSimple = Gl.Texture(0x0DE1); Gl.TextureStorage2D(_profondeurSimple, 1, 0x8CAC, l, h); Gl.TextureParameteri(_profondeurSimple, 0x2801, 0x2600); Gl.TextureParameteri(_profondeurSimple, 0x2800, 0x2600);
+        Gl.CreateFramebuffers(1, &v); _fboSimple = v; Gl.NamedFramebufferTexture(v, 0x8CE0, _couleurSimple, 0); Gl.NamedFramebufferTexture(v, 0x8D00, _profondeurSimple, 0);
+        (_hizL, _hizH) = (Moitie(l), Moitie(h)); _hizN = 1 + (int) MathF.Log2(Math.Max(_hizL, _hizH));
+        _hiz = Gl.Texture(0x0DE1); Gl.TextureStorage2D(_hiz, _hizN, 0x822E, _hizL, _hizH);
+        Gl.TextureParameteri(_hiz, 0x2801, 0x2700); Gl.TextureParameteri(_hiz, 0x2800, 0x2600); Gl.TextureParameteri(_hiz, 0x2802, 0x812F); Gl.TextureParameteri(_hiz, 0x2803, 0x812F);
+        static int Moitie(int v) { var p = 1; while (p * 2 < v) p *= 2; return p; }
+    }
+
+    public Matrix4x4 VueProjection(float lacet, float tangage, int l, int h)
+    {
+        var tourne = Matrix4x4.CreateRotationX(tangage) * Matrix4x4.CreateRotationY(lacet);
+        var f = 1 / MathF.Tan(Fov * MathF.PI / 360);
+        return Matrix4x4.Transpose(tourne) * new Matrix4x4(f * h / l, 0, 0, 0, 0, f, 0, 0, 0, 0, 0, -1, 0, 0, Pres, 0);
+    }
+
+    public void Dessiner(int l, int h, Vector3 oeil, float lacet, float tangage)
+    {
+        Dimensionner(l, h);
+        var debut = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (ARanger) Ranger();
+        if (MatieresChangees) EnvoyerMatieres();
+        MsRangement = Math.Max(MsRangement, System.Diagnostics.Stopwatch.GetElapsedTime(debut).TotalMilliseconds);
+        // Temps passe par la carte graphique, lu quelques images plus tard.
+        ulong ns; int pret;
+        var q = _chronos[_tour & 3];
+        if (_tour >= 4) { Gl.GetQueryObjectiv(q, 0x8867, &pret); if (pret != 0) { Gl.GetQueryObjectui64v(q, 0x8866, &ns); MsGpu = MsGpu * .9 + ns / 1e6 * .1; } }
+        Gl.BeginQuery(0x88BF, q);
+
+        var vue = VueProjection(lacet, tangage, l, h);
+        var echelle = h / 2f / MathF.Tan(Fov * MathF.PI / 360);
+        var tourne = Matrix4x4.CreateRotationX(tangage) * Matrix4x4.CreateRotationY(lacet);
+        var (droite, haut, devant) = (new Vector3(tourne.M11, tourne.M12, tourne.M13), new Vector3(tourne.M21, tourne.M22, tourne.M23), -new Vector3(tourne.M31, tourne.M32, tourne.M33));
+
+        if (_nbCommandes > 0) { Trier(vue, oeil, echelle, l, h); }
+
+        Gl.BindFramebuffer(0x8D40, _fbo);
+        Gl.Viewport(0, 0, l, h);
+        Gl.Disable(0x0C11); Gl.Disable(0x0BE2); Gl.Disable(0x0B44);
+        Gl.DepthMask(1); Gl.ClearDepth(0); Gl.Clear(0x100);
+        Gl.Disable(0x0B71);
+        Gl.UseProgram(_ciel);
+        var t = MathF.Tan(Fov * MathF.PI / 360);
+        V(_ciel, "droite", droite * t * l / h); V(_ciel, "haut", haut * t); V(_ciel, "devant", devant); V(_ciel, "brume", BrumeCouleur); V(_ciel, "zenith", new Vector3(.18f, .34f, .52f));
+        Gl.BindVertexArray(_videVao); Gl.DrawArrays(4, 0, 3);
+        Gl.Enable(0x0B71); Gl.DepthFunc(0x0206); // plus proche ou egal, en profondeur inversee
+
+        Appels = 0;
+        if (_nbCommandes > 0)
+        {
+            if (FilDeFer) Gl.PolygonMode(0x0408, 0x1B01);
+            Passer(Genre.Opaque, vue, oeil);
+            Passer(Genre.Decoupe, vue, oeil);
+            Gl.Enable(0x0BE2); Gl.BlendFunc(0x0302, 0x0303); Gl.DepthMask(0);
+            Gl.Enable(0x8037); Gl.PolygonOffset(4, 4);
+            Passer(Genre.Marque, vue, oeil);
+            Gl.Disable(0x8037);
+            Passer(Genre.Transparent, vue, oeil);
+            if (Hitbox) { Gl.Enable(0x8037); Gl.PolygonOffset(1, 1); Passer(Genre.Hitbox, vue, oeil); Gl.Disable(0x8037); }
+            Gl.DepthMask(1); Gl.Disable(0x0BE2);
+            if (FilDeFer) Gl.PolygonMode(0x0408, 0x1B02);
+        }
+        Gl.BlitNamedFramebuffer(_fbo, _fboSimple, 0, 0, l, h, 0, 0, l, h, 0x4000, 0x2600);
+        if (Occlusion) { Gl.BlitNamedFramebuffer(_fbo, _fboSimple, 0, 0, l, h, 0, 0, l, h, 0x100, 0x2600); Empiler(); (_vueAvant, _oeilAvant, _hizPret) = (vue, oeil, true); } else _hizPret = false;
+        Gl.BindFramebuffer(0x8D40, 0);
+        Gl.Disable(0x0B71);
+        Gl.Disable(0x8DB9);
+        Gl.UseProgram(_fin); Gl.BindTextureUnit(0, _couleurSimple); Gl.BindVertexArray(_videVao); Gl.DrawArrays(4, 0, 3);
+        Gl.Enable(0x8DB9);
+        Gl.EndQuery(0x88BF);
+        _tour++;
+    }
+
+    public static readonly Vector3 BrumeCouleur = new(.584f, .672f, .701f); // 0xc9d6da en lumiere
+
+    private void V(uint p, string nom, Vector3 v) => Gl.Uniform3f(U(p, nom), v.X, v.Y, v.Z);
+
+    private void Trier(Matrix4x4 vue, Vector3 oeil, float echelle, int l, int h)
+    {
+        var zero = 0u;
+        Gl.ClearNamedBufferSubData(_compteurs, 0x8236, 0, (nint) Groupes.Count * 16, 0x8D94, 0x1405, &zero);
+        Gl.UseProgram(_trier);
+        uint[] b = [_instances, _groupesGpu, _lots, _compteurs, _visibles];
+        for (uint i = 0; i < b.Length; i++) Gl.BindBufferBase(Gl.SSBO, i, b[i]);
+        Gl.Uniform1ui(U(_trier, "nb"), (uint) _dernier); V(_trier, "oeil", oeil);
+        var p = stackalloc float[20];
+        void Plan(int k, float x, float y, float z, float w) { var n = MathF.Sqrt(x * x + y * y + z * z); (p[k * 4], p[k * 4 + 1], p[k * 4 + 2], p[k * 4 + 3]) = (x / n, y / n, z / n, w / n); }
+        Plan(0, vue.M14 + vue.M11, vue.M24 + vue.M21, vue.M34 + vue.M31, vue.M44 + vue.M41); Plan(1, vue.M14 - vue.M11, vue.M24 - vue.M21, vue.M34 - vue.M31, vue.M44 - vue.M41);
+        Plan(2, vue.M14 + vue.M12, vue.M24 + vue.M22, vue.M34 + vue.M32, vue.M44 + vue.M42); Plan(3, vue.M14 - vue.M12, vue.M24 - vue.M22, vue.M34 - vue.M32, vue.M44 - vue.M42);
+        Plan(4, vue.M14, vue.M24, vue.M34, -Pres);
+        Gl.Uniform4fv(U(_trier, "plans"), 5, p);
+        Gl.Uniform1f(U(_trier, "echelle"), echelle); Gl.Uniform1f(U(_trier, "seuil"), 1.1f / Finesse); Gl.Uniform1f(U(_trier, "fin"), 140 / Finesse); Gl.Uniform1f(U(_trier, "moyen"), 45 / Finesse);
+        Gl.BindTextureUnit(3, _couverture); Gl.BindTextureUnit(4, _hiz);
+        Gl.Uniform1i(U(_trier, "occlusion"), Occlusion && _hizPret && !Hitbox && !FilDeFer ? 1 : 0); Gl.Uniform1f(U(_trier, "pres"), Pres);
+        var avant = _vueAvant; Gl.UniformMatrix4fv(U(_trier, "vuAvant"), 1, 0, (float*) &avant); V(_trier, "oeilAvant", _oeilAvant);
+        Gl.Uniform2f(U(_trier, "tailleHiz"), _hizL, _hizH); Gl.Uniform2f(U(_trier, "ecran"), l, h);
+        Gl.DispatchCompute((uint) (_dernier + 127) / 128, 1, 1);
+        Gl.MemoryBarrier(0x2000);
+
+        if (!_compter) Gl.ClearNamedBufferSubData(_sortie, 0x8236, 0, (nint) _nbCommandes * sizeof(Commande), 0x8D94, 0x1405, &zero);
+        Gl.UseProgram(_tasser);
+        uint[] c = [_source, _sortie, _rang, _blocs, _parSeau, _seaux];
+        for (uint i = 0; i < c.Length; i++) Gl.BindBufferBase(Gl.SSBO, 5 + i, c[i]);
+        Gl.Uniform1ui(U(_tasser, "nb"), (uint) _nbCommandes); Gl.Uniform1ui(U(_tasser, "nbSeaux"), (uint) _liste.Length);
+        var lots = (uint) _nbCommandes / 256 + 1;
+        for (var e = 0; e < 4; e++)
+        {
+            Gl.Uniform1i(U(_tasser, "etape"), e);
+            Gl.DispatchCompute(e == 1 ? 1 : e == 3 ? Math.Max(lots, (uint) _liste.Length / 256 + 1) : lots, 1, 1);
+            Gl.MemoryBarrier(0x2000);
+        }
+        Gl.MemoryBarrier(0x2000 | 0x40 | 0x1);
+    }
+
+    private void Passer(Genre genre, Matrix4x4 vue, Vector3 oeil)
+    {
+        uint courant = 0; var (page, tc, to) = (-1, -1, -1);
+        var clarte = (Textures ? 1.75f : 1) * Clarte; // les textures du jeu sont sombres
+        for (var i = 0; i < _liste.Length; i++)
+        {
+            var ((g, loin, pg, ec, eo), debut, fin) = _liste[i];
+            if (g != genre) continue;
+            var prog = _dessiner[(int) genre + (loin ? 5 : 0)];
+            if (prog != courant)
+            {
+                courant = prog;
+                Gl.UseProgram(prog);
+                Gl.BindBufferBase(Gl.SSBO, 0, _instances); Gl.BindBufferBase(Gl.SSBO, 2, _lots); Gl.BindBufferBase(Gl.SSBO, 4, _visibles); Gl.BindBufferBase(Gl.SSBO, 6, _sortie); Gl.BindBufferBase(Gl.SSBO, 11, _matieres);
+                Gl.BindTextureUnit(3, _couverture);
+                Gl.BindBuffer(Gl.INDIRECT, _sortie); if (_compter) Gl.BindBuffer(Gl.PARAMETRES, _parSeau);
+                Gl.UniformMatrix4fv(U(prog, "vue"), 1, 0, (float*) &vue); V(prog, "oeil", oeil);
+                V(prog, "soleil", new Vector3(1, .88f, .70f) * 2.4f * clarte); V(prog, "ciel", new Vector3(1.9f) * clarte); V(prog, "brume", BrumeCouleur);
+                Gl.Uniform2f(U(prog, "porteeBrume"), Brume * .09f, Brume); Gl.Uniform1i(U(prog, "sansTexture"), Textures ? 0 : 1);
+            }
+            if (pg != page) Gl.BindVertexArray(_pages[page = pg].Vao);
+            if (ec != tc) Gl.BindTextureUnit(0, _etageres[tc = ec].Texture);
+            if (eo != to) Gl.BindTextureUnit(1, _etageres[to = eo].Texture);
+            Gl.Uniform1ui(U(prog, "seau"), (uint) debut);
+            if (_compter) Gl.MultiDrawElementsIndirectCount(4, 0x1405, (nint) debut * sizeof(Commande), i * 4, fin - debut, sizeof(Commande));
+            else Gl.MultiDrawElementsIndirect(4, 0x1405, (nint) debut * sizeof(Commande), fin - debut, sizeof(Commande));
+            Appels++;
+        }
+    }
+
+    private void Empiler()
+    {
+        Gl.UseProgram(_pyramide);
+        for (var n = 0; n < _hizN; n++)
+        {
+            Gl.BindTextureUnit(4, n == 0 ? _profondeurSimple : _hiz);
+            Gl.Uniform1i(U(_pyramide, "niveau"), Math.Max(0, n - 1));
+            Gl.BindImageTexture(0, _hiz, n, 0, 0, 0x88B9, 0x822E);
+            Gl.DispatchCompute((uint) (Math.Max(1, _hizL >> n) + 7) / 8, (uint) (Math.Max(1, _hizH >> n) + 7) / 8, 1);
+            Gl.MemoryBarrier(0x8 | 0x20);
+        }
+    }
+
+    /// <summary>Point du decor sous ce point de l'image, par rapport a l'oeil. Null dans le ciel.</summary>
+    public Vector3? Viser(int x, int y, float lacet, float tangage)
+    {
+        if (_l == 0 || x < 0 || y < 0 || x >= _l || y >= _h) return null;
+        Gl.BlitNamedFramebuffer(_fbo, _fboSimple, 0, 0, _l, _h, 0, 0, _l, _h, 0x100, 0x2600);
+        float z; Gl.BindFramebuffer(0x8CA8, _fboSimple); Gl.ReadPixels(x, y, 1, 1, 0x1902, 0x1406, &z); Gl.BindFramebuffer(0x8D40, 0);
+        if (z <= 0) return null;
+        var (d, t) = (Pres / z, MathF.Tan(Fov * MathF.PI / 360));
+        return Vector3.Transform(new Vector3((2 * (x + .5f) / _l - 1) * t * _l / _h * d, (2 * (y + .5f) / _h - 1) * t * d, -d), Matrix4x4.CreateRotationX(tangage) * Matrix4x4.CreateRotationY(lacet));
+    }
+
+    /// <summary>Triangles et commandes de la derniere image. Lent : seulement pour l'affichage des mesures, de temps en temps.</summary>
+    private uint _lecture; private long _tailleLecture; private int _nbLus; private (Seau Cle, int Debut, int Fin)[]? _lus;
+    public void Compter(bool toutDeSuite = false)
+    {
+        if (_nbCommandes == 0 || _liste.Length == 0) return;
+        // Lus au passage suivant : relire tout de suite obligerait le processeur a attendre la carte graphique.
+        if (_lus is { } l && !toutDeSuite || (toutDeSuite && Demander() is var _ && (l = _lus!) is not null))
+        {
+            var n = new uint[l.Length];
+            fixed (uint* p = n) Gl.GetNamedBufferSubData(_lecture, 0, n.Length * 4, p);
+            var c = new Commande[_nbLus];
+            fixed (Commande* p = c) Gl.GetNamedBufferSubData(_lecture, n.Length * 4, (nint) c.Length * sizeof(Commande), p);
+            long t = 0; var v = 0;
+            for (var i = 0; i < n.Length; i++) for (var k = 0; k < n[i]; k++) { var x = c[l[i].Debut + k]; t += (long) x.N / 3 * x.Instances; v++; }
+            (Triangles, CommandesVues) = (t, v);
+        }
+        Demander();
+        bool Demander()
+        {
+            var (a, b) = (_liste.Length * 4, (long) _nbCommandes * sizeof(Commande));
+            if (_tailleLecture < a + b) { _tailleLecture = (a + b) * 3 / 2; if (_lecture != 0) Gl.Jeter(_lecture); _lecture = Gl.Tampon(); Gl.NamedBufferStorage(_lecture, (nint) _tailleLecture, null, 0x200); }
+            Gl.CopyNamedBufferSubData(_parSeau, _lecture, 0, 0, a); Gl.CopyNamedBufferSubData(_sortie, _lecture, 0, a, (nint) b);
+            (_lus, _nbLus) = (_liste, _nbCommandes);
+            return true;
+        }
+    }
+
+    /// <summary>Image de la fenetre, de haut en bas, quatre octets par point.</summary>
+    public static byte[] Photographier(int l, int h)
+    {
+        var o = new byte[l * h * 4]; var r = new byte[o.Length];
+        Gl.BindFramebuffer(0x8D40, 0);
+        fixed (byte* p = o) Gl.ReadPixels(0, 0, l, h, 0x1908, 0x1401, p);
+        for (var y = 0; y < h; y++) Buffer.BlockCopy(o, (h - 1 - y) * l * 4, r, y * l * 4, l * 4);
+        return r;
+    }
+
+    public void Dispose() { }
+}

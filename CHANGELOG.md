@@ -1,5 +1,14 @@
 # Versions
 
+## 0.9.0
+
+- Nouveau : `Atelier de carte.exe`, une vraie application Windows, sans navigateur. C'est sa première étape : elle montre la carte complète et permet de s'y déplacer, avec les hitbox et la recherche de lieux. Pour modifier la carte, garde `Atelier-de-carte.bat` : les deux s'ouvrent côte à côte.
+- L'application dessine avec la carte graphique toute seule : elle choisit ce qui se voit et à quel niveau de détail, et le processeur ne donne plus que quelques dizaines d'ordres par image au lieu de milliers. Le chargement se fait sur tous les cœurs, le plus proche d'abord, sans bloquer l'image.
+- Bouton « Mesurer la vitesse » dans l'application : un tour complet en dix secondes, avec la moyenne et les pires moments.
+- Carte au loin, dans les deux versions : à moins de 700 m, le château était posé à plusieurs kilomètres de sa place, et les falaises perdaient leurs rochers et leurs rivières.
+- Arbres lointains, dans les deux versions : certains s'affichaient en carrés sombres, leur découpe était lue à l'envers.
+- L'éditeur et l'application partagent ce qui est déjà converti, même ouverts en même temps.
+
 ## 0.8.0
 
 - Nouvelle interface, sombre : menus en haut (Fichier, Édition, Ajouter, Vue, Calques, Aller, Aide), barre d'outils, bibliothèque à gauche, « Ma carte » et les propriétés à droite. La sélection se voit à son contour orange.

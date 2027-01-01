@@ -125,7 +125,7 @@ export function texturee(chemin, q = qualite, prete, loin) {
     if (d.teinte) m.color.setRGB(...d.teinte); else if (couleur) m.color.set(0xffffff);
     if (masque) {
       m.alphaMap = masque;
-      retouches.push(['#include <alphamap_fragment>', `diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv ).${d.canal};`]);
+      retouches.push(['#include <alphamap_fragment>', `diffuseColor.a *= ${d.inverse ? '1.0 - ' : ''}texture2D( alphaMap, vAlphaMapUv ).${d.canal};`]);
     }
     if (retouches.length) {
       m.onBeforeCompile = (s) => { for (const [a, b] of retouches) s.fragmentShader = s.fragmentShader.replace(a, b); if (loin) eloigner(s); };

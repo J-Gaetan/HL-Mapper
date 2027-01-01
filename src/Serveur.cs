@@ -377,7 +377,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
 
     private static string Chemin(string? c) => c is not null && Regex.IsMatch(c, @"^/[^\\:*?""<>|]+\.[^/\\.]+$") && !c.Contains("..") ? c : throw new Probleme("Chemin inattendu.");
 
-    private object Decrire(Matiere m) => new { c = m.Chemin, couleur = m.Couleur, opacite = m.Opacite, canal = m.Canal, teinte = m.Teinte, fond = m.Fond, seuil = m.Seuil, deux = m.DeuxFaces, gris = m.Gris, iris = m.Iris, motif = m.Motif };
+    private object Decrire(Matiere m) => new { c = m.Chemin, couleur = m.Couleur, opacite = m.Opacite, canal = m.Canal, inverse = m.Inverse, teinte = m.Teinte, fond = m.Fond, seuil = m.Seuil, deux = m.DeuxFaces, gris = m.Gris, iris = m.Iris, motif = m.Motif };
 
     /// <summary>
     /// Envoie en une seule reponse tout ce que la page demande, des que c'est pret. Demandes : "m0|modele" (detail 0 a 2), "u|sol ou courbe", "x|collisions", "t512|texture", "w512|texture en image".

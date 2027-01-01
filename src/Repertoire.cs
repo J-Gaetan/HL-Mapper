@@ -229,8 +229,8 @@ public sealed class Repertoire
             var d = nom[^1] - '0';
             var bati = !f.Chemin.Contains("/Overland/", StringComparison.OrdinalIgnoreCase); // chateau et village : leur version unie suffit de loin
             if (bati && d == 2) continue;
-            // Les maisons du village sont dessinees dans leur propre repere ; le reste est deja a sa place dans le monde.
-            yield return (f, d, bati && f.Chemin.Contains("/Hogsmeade/", StringComparison.OrdinalIgnoreCase) ? Placer(source.Chemin).Pose : FTransform.Identity);
+            // Le chateau et les maisons du village sont dessines dans leur propre repere ; le reste est deja a sa place dans le monde.
+            yield return (f, d, bati ? Placer(source.Chemin).Pose : FTransform.Identity);
         }
     }
 

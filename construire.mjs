@@ -39,6 +39,7 @@ for (const f of ['dll', 'deps.json', 'runtimeconfig.json']) cpSync(join(BRUT, `A
 cpSync(ici('paquet/licences'), join(PAQUET, 'licences'), { recursive: true });
 writeFileSync(join(PAQUET, 'LICENSE.txt'), pourWindows(lire('LICENSE')));
 writeFileSync(join(PAQUET, 'Atelier-de-carte.bat'), pourWindows(lire('paquet/Atelier-de-carte.bat')));
+cpSync(ici('lanceur/Atelier de carte.exe'), join(PAQUET, 'Atelier de carte.exe'));
 writeFileSync(join(PAQUET, 'LISEZMOI.txt'), pourWindows(lire('paquet/LISEZMOI.txt').replace('{VERSION}', version)));
 writeFileSync(join(PAQUET, 'addon-blender/hl_map_bridge.zip'), zipSync({
   ...ramasser(ici('addon-blender/hl_map_bridge'), 'hl_map_bridge/'),

@@ -10,6 +10,9 @@ namespace HLExtracteur;
 /// <summary>Ce qu'il faut pour montrer un materiau du jeu. Opacite : texture et canal ou lire la transparence. Motif : quatre couleurs (fond, puis rouge, vert et bleu de l'image).</summary>
 public sealed record Matiere(string Chemin, string Couleur, string Normale, string Mro, string OrdreMro, string Opacite, string Canal, float[]? Teinte, string Fond, float Seuil, bool DeuxFaces, bool Gris = false, float[]? Iris = null, float[]? Motif = null)
 {
+    /// <summary>Les arbres lointains, images posees en croix, ont un masque a l'envers : noir la ou il y a l'arbre.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Inverse { get; } = Regex.IsMatch(Opacite, @"/T_CC_\w+_A\.", RegexOptions.IgnoreCase);
+
     /// <summary>Deux materiaux de meme cle donnent la meme image une fois exportes.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public string CleImage => $"c|{Couleur}|{(Fond == "opaque" ? "" : Opacite + Canal)}{(Motif is null ? "" : "|" + Chemin)}";
 }

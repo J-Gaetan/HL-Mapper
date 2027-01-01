@@ -4,6 +4,11 @@
 
 Projet non officiel, sans lien avec les éditeurs du jeu ni avec Arcane MP. Aucun fichier du jeu n'est fourni, et le dossier du jeu n'est jamais modifié.
 
+## Deux façons de l'ouvrir
+
+- `Atelier-de-carte.bat` : l'éditeur complet.
+- `Atelier de carte.exe` : l'application Windows, avec son propre moteur de dessin. Première étape : voir la carte complète et s'y déplacer, beaucoup plus vite. La modification y viendra ensuite.
+
 ## Ce qu'il fait
 
 - Voir tout le monde ouvert d'un coup, s'y promener, et filtrer ce qu'on voit : solides, décors, terrain, hitbox, repères.
@@ -50,9 +55,11 @@ Le résultat est dans `livraison/`.
 | --- | --- |
 | `src/` | Le programme (C#) : lecture des fichiers du jeu, serveur local, exports |
 | `src/web/ressource/` | Les scripts de la ressource Arcane MP |
+| `src/natif/` | L'application Windows : fenêtre, moteur de dessin OpenGL, chargement, panneaux |
+| `lanceur/` | `Atelier de carte.exe`, qui ouvre l'application (C) |
 | `front/` | La page de l'éditeur (JavaScript, three.js) |
 | `addon-blender/` | L'extension Blender (Python) |
-| `libs/` | Bibliothèques .NET utilisées, voir `paquet/licences/` |
+| `libs/` | Bibliothèques utilisées, voir `paquet/licences/` |
 | `paquet/` | Ce qui accompagne le programme : lanceur, mode d'emploi, licences |
 
 ## Licence

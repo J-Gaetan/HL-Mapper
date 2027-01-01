@@ -9,6 +9,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <UseAppHost>false</UseAppHost>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
@@ -20,6 +21,7 @@
     <Reference Include="Newtonsoft.Json"><HintPath>../libs/Newtonsoft.Json.dll</HintPath></Reference>
     <Reference Include="Serilog"><HintPath>../libs/Serilog.dll</HintPath></Reference>
     <Reference Include="Serilog.Sinks.File"><HintPath>../libs/Serilog.Sinks.File.dll</HintPath></Reference>
+    <Reference Include="ImGui.NET"><HintPath>../libs/ImGui.NET.dll</HintPath></Reference>
     <EmbeddedResource Include="web/index.html" LogicalName="web/index.html" />
     <EmbeddedResource Include="web/app.js" LogicalName="web/app.js" />
     <EmbeddedResource Include="web/ouvrier.js" LogicalName="web/ouvrier.js" />

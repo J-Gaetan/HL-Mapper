@@ -7,6 +7,16 @@ Les modeles et textures du jeu appartiennent a leurs auteurs : garde-les pour to
 
 Il faut .NET 10 Runtime x64 : https://dotnet.microsoft.com/download/dotnet/10.0
 
+NOUVEAU : L'APPLICATION (Atelier de carte.exe)
+  Une vraie application Windows, bien plus rapide, sans navigateur. Premiere etape : elle montre la carte complete et on
+  s'y deplace. Pour modifier la carte, garde Atelier-de-carte.bat. Les deux s'ouvrent en meme temps.
+  Clic droit maintenu : regarder. Z Q S D : avancer. A et E : descendre et monter. Maj : quatre fois plus vite.
+  Molette : avancer, ou regler la vitesse avec le clic droit. Double-clic au loin : y aller. H : cacher les panneaux.
+  A gauche, les lieux. A droite : le rayon charge en detail, la taille des textures, ce qu'on montre, les hitbox.
+  "Mesurer la vitesse" fait un tour complet en dix secondes et donne les images par seconde.
+  Si Windows affiche "Windows a protege votre ordinateur" : le programme n'est pas signe. Informations complementaires,
+  puis Executer quand meme. Il faut une carte graphique avec OpenGL 4.6 et un pilote a jour.
+
 TON TRAVAIL EST GARDE TOUT SEUL
   Sans nom, ta carte vit dans le brouillon et se rouvre au prochain lancement. Menu Fichier : lui donner un nom,
   en ouvrir une autre, commencer une nouvelle carte, ou revenir a une version precedente.

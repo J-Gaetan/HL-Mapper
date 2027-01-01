@@ -5,7 +5,7 @@ using HLExtracteur;
 using Serilog;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-Console.OutputEncoding = Encoding.UTF8;
+try { Console.OutputEncoding = Encoding.UTF8; } catch (IOException) { /* lance sans fenetre noire */ }
 Log.Logger = new LoggerConfiguration().MinimumLevel.Warning()
     .WriteTo.File(Path.Combine(Reglages.Racine, "journal.txt"), fileSizeLimitBytes: 20_000_000, rollOnFileSizeLimit: false, shared: true).CreateLogger();
 
@@ -23,6 +23,7 @@ internal sealed class Appli
         Commandes :
           editeur                               ouvre l'editeur 3D dans sa fenetre (c'est aussi ce que fait le .bat)
           editeur --navigateur                  ouvre l'editeur 3D dans ton navigateur habituel
+          application                           ouvre l'application : la carte complete, sans navigateur
           console                               mode texte
           index                                 lit tous les niveaux du jeu (long, une seule fois)
           niveaux <texte>                       cherche des niveaux par leur nom
@@ -71,6 +72,7 @@ internal sealed class Appli
             switch (mots[0].ToLowerInvariant())
             {
                 case "editeur": new Serveur(R, () => J).Lancer(!options.ContainsKey("sans-ouvrir"), options.ContainsKey("navigateur"), (int) (Nombre(options, "port") ?? 0)); break;
+                case "application": Native(options); break;
                 case "console": Boucle(); break;
                 case "index": Index(); break;
                 case "niveaux": Niveaux(string.Join(' ', libres)); break;
@@ -96,10 +98,21 @@ internal sealed class Appli
         }
     }
 
+    /// <summary>L'application n'a pas de fenetre noire : une erreur s'affiche dans un message.</summary>
+    private void Native(Dictionary<string, string> options)
+    {
+        try { new HLExtracteur.Natif.Application(R, () => J).Lancer(options); }
+        catch (Exception e) when (OperatingSystem.IsWindows() && !options.ContainsKey("photo"))
+        {
+            if (e is not Probleme) Log.Error(e, "Application");
+            HLExtracteur.Natif.Application.Avertir(e is Probleme ? e.Message : $"L'application s'est arretee : {e.Message}\n\nLe detail est dans journal.txt, a cote du programme.");
+        }
+    }
+
     private static (List<string> Libres, Dictionary<string, string> Options) Decouper(IEnumerable<string> mots)
     {
-        var drapeaux = new HashSet<string> { "sans-ouvrir", "navigateur" };
-        var valeurs = new HashSet<string> { "port" };
+        var drapeaux = new HashSet<string> { "sans-ouvrir", "navigateur", "hitbox", "sans-occlusion", "sans-lointain", "solides-caches", "panneaux" };
+        var valeurs = new HashSet<string> { "port", "photo", "vue", "taille", "rayon", "textures", "attendre", "chercher", "lieu", "lissage" };
         var libres = new List<string>();
         var options = new Dictionary<string, string>();
         using var e = mots.GetEnumerator();

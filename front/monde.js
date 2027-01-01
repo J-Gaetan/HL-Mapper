@@ -50,7 +50,7 @@ export function creerMonde(x) {
       try {
         const f = await insister(() => x.forme(modeles[l[0].m], d)); if (!f.geo || c.etat[d] !== e) return;
         const im = new THREE.InstancedMesh(f.geo, M.vide, l.length); l.forEach((o, i) => im.setMatrixAt(i, matrice(o.t).premultiply(delta)));
-        im.matrixAutoUpdate = false; im.raycast = () => {}; im.userData = { sections: f.sections, habits: lireHabits(l[0].h), f }; im.computeBoundingSphere(); habiller(im); g.add(im); x.actif(200);
+        im.matrixAutoUpdate = false; im.raycast = () => {}; im.userData = { sections: f.sections, habits: lireHabits(l[0].h), f, parure: !c.uni && /_LOD2_(Merged|Baked)/i.test(modeles[l[0].m]) }; im.computeBoundingSphere(); habiller(im); g.add(im); x.actif(200);
       } catch { e.rates++; if (/Landscape/.test(modeles[l[0].m])) e.troue = true; } finally { faits++; }
     })).then(() => { if (c.etat[d] === e) { e.pret = !e.troue && e.rates * 5 <= par.size; choisir(c); } });
     return e.fini;
@@ -60,8 +60,9 @@ export function creerMonde(x) {
     if (fin) charger(c, 1);
     const d = fin && c.etat[1]?.pret ? 1 : 2;
     if (c.etat[1]) c.etat[1].g.visible = d === 1;
-    if (c.etat[2]) c.etat[2].g.visible = d === 2;
+    if (c.etat[2]) c.etat[2].g.visible = d === 2 || !c.uni; // les rochers et les bois n'existent que dans la copie legere : on les garde avec la fine
     c.montre = d;
+    if (c.etat[2] && !c.uni) for (const im of c.etat[2].g.children) { const cache = d === 1 && !im.userData.parure; if (cache !== !!im.userData.cache) { im.userData.cache = cache; im.visible = !cache; } }
   }
   let plans = null; // la liste des carres, lue une fois
   const lirePlans = () => (plans ??= api('monde').then((r) => { ranger(r); return r; }, (e) => { plans = null; throw e; }));
@@ -105,14 +106,14 @@ export function creerMonde(x) {
     for (const c of carres) choisir(c);
     // Ce qui ferait moins de deux ou trois pixels ne se dessine pas : deux fois moins d'appels a la carte graphique.
     const o = x.camera.position, dx = (O.x - origine.x) / 100, dy = (O.z - origine.z) / 100, dz = (O.y - origine.y) / 100;
-    for (const c of carres) if (c.montre && c.etat[c.montre]) for (const im of c.etat[c.montre].g.children) { const b = im.boundingSphere, e = b && Math.hypot(b.center.x - o.x - dx, b.center.y - o.y - dy, b.center.z - o.z - dz); im.visible = !b || b.radius > e * 0.0035; }
+    for (const c of carres) for (const d of [1, 2]) if (c.etat[d]?.g.visible) for (const im of c.etat[d].g.children) { if (im.userData.cache) { im.visible = false; continue; } const b = im.boundingSphere, e = b && Math.hypot(b.center.x - o.x - dx, b.center.y - o.y - dy, b.center.z - o.z - dz); im.visible = !b || b.radius > e * 0.0035; }
     const px = x.camera.position.x, pz = x.camera.position.z, l = lots.filter((k) => k.rayon).map((k) => trou.clone().set((k.x - O.x) / 100, (k.y - O.y) / 100, k.rayon / 100 * 0.98)).sort((a, b) => Math.hypot(a.x - px, a.y - pz) - Math.hypot(b.x - px, b.y - pz)).slice(0, M.TROUS);
     const cle = l.map((k) => k.toArray().join()).join('|'); if (cle !== avant) { avant = cle; M.percer(l); x.actif(200); }
   }
   /** Point vise sur la carte lointaine, pour y aller. */
   function viser(rayon) {
     let mieux = null;
-    for (const c of carres) for (const d of [1, 2]) { const e = c.etat[d]; if (!e?.g.visible) continue; for (const im of e.g.children) { const l = []; THREE.InstancedMesh.prototype.raycast.call(im, rayon, l); for (const h of l) if (!mieux || h.distance < mieux.distance) mieux = h; } }
+    for (const c of carres) for (const d of [1, 2]) { const e = c.etat[d]; if (!e?.g.visible) continue; for (const im of e.g.children) { if (!im.visible) continue; const l = []; THREE.InstancedMesh.prototype.raycast.call(im, rayon, l); for (const h of l) if (!mieux || h.distance < mieux.distance) mieux = h; } }
     return mieux?.point.clone() ?? null;
   }
   function* images() { for (const c of carres) for (const d of [1, 2]) if (c.etat[d]) yield* c.etat[d].g.children; }

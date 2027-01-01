@@ -44,6 +44,38 @@ public sealed class Textures(Matieres matieres)
         return s.ToArray();
     }
 
+    /// <summary>Texture prete pour l'application native : les niveaux du jeu s'ils sont compresses, sinon une image et ses reductions.</summary>
+    public Natif.ImageBrute PourCarte(string chemin, int maximum, bool enCouleur)
+    {
+        if (Brute(chemin, maximum) is { } o)
+        {
+            var tete = BitConverter.ToInt32(o);
+            using var j = System.Text.Json.JsonDocument.Parse(o.AsMemory(4, tete));
+            var format = j.RootElement.GetProperty("format").GetString() switch
+            {
+                "dxt1" => enCouleur ? 0x8C4Du : 0x83F1u, "dxt3" => enCouleur ? 0x8C4Eu : 0x83F2u, "dxt5" => enCouleur ? 0x8C4Fu : 0x83F3u, "bc4" => 0x8DBBu, _ => enCouleur ? 0x8E8Du : 0x8E8Cu,
+            };
+            var d = 4 + tete;
+            return new Natif.ImageBrute(format, true, [.. j.RootElement.GetProperty("niveaux").EnumerateArray().Select(n =>
+            {
+                var (l, h, t) = (n[0].GetInt32(), n[1].GetInt32(), n[2].GetInt32());
+                d += t;
+                return (l, h, o.AsSpan(d - t, t).ToArray());
+            })]);
+        }
+        using var image = Image(chemin, maximum);
+        var niveaux = new List<(int, int, byte[])>();
+        for (var (l, h) = (image.Width, image.Height); ; (l, h) = (Math.Max(1, l / 2), Math.Max(1, h / 2)))
+        {
+            if (l != image.Width || h != image.Height) image.Mutate(x => x.Resize(new ResizeOptions { Size = new Size(l, h), Sampler = KnownResamplers.Box, PremultiplyAlpha = false }));
+            var octets = new byte[l * h * 4];
+            image.CopyPixelDataTo(octets);
+            niveaux.Add((l, h, octets));
+            if (l == 1 && h == 1) break;
+        }
+        return new Natif.ImageBrute(enCouleur ? 0x8C43u : 0x8058u, false, [.. niveaux]);
+    }
+
     private Image<Rgba32> Image(string chemin, int maximum)
     {
         var t = Lire(chemin);
@@ -99,7 +131,7 @@ public sealed class Textures(Matieres matieres)
                 {
                     var vers = a.GetRowSpan(y);
                     var de = b.GetRowSpan(y);
-                    for (var x = 0; x < vers.Length; x++) vers[x].A = m.Canal switch { "r" => de[x].R, "g" => de[x].G, "b" => de[x].B, _ => de[x].A };
+                    for (var x = 0; x < vers.Length; x++) { var v = m.Canal switch { "r" => de[x].R, "g" => de[x].G, "b" => de[x].B, _ => de[x].A }; vers[x].A = m.Inverse ? (byte) (255 - v) : v; }
                 }
             });
         }

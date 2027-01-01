@@ -11,6 +11,8 @@ Blake3                            BSD 2 clauses
                                   github.com/xoofx/Blake3.NET, texte dans CUE4Parse-NOTICE.txt
 BouncyCastle.Cryptography         MIT
                                   github.com/bcgit/bc-csharp, texte dans CUE4Parse-NOTICE.txt
+cimgui, avec Dear ImGui           MIT
+                                  github.com/cimgui/cimgui et github.com/ocornut/imgui, texte dans AUTRES-LICENCES.txt
 CommunityToolkit.HighPerformance  MIT
                                   github.com/CommunityToolkit/dotnet, texte dans AUTRES-LICENCES.txt
 CUE4Parse                         Apache 2.0
@@ -25,6 +27,10 @@ Fmod5Sharp                        MIT
                                   github.com/SamboyCoding/Fmod5Sharp, texte dans CUE4Parse-NOTICE.txt
 GenericReader                     MIT
                                   github.com/NotOfficer/GenericReader, texte dans CUE4Parse-NOTICE.txt
+glfw3                             zlib/libpng
+                                  github.com/glfw/glfw, texte dans AUTRES-LICENCES.txt
+ImGui.NET                         MIT
+                                  github.com/ImGuiNET/ImGui.NET, recompile sans changement, texte dans AUTRES-LICENCES.txt
 K4os.Compression.LZ4              MIT
                                   github.com/MiloszKrajewski/K4os.Compression.LZ4, texte dans CUE4Parse-NOTICE.txt
 libSkiaSharp                      MIT et BSD 3 clauses (Skia)

@@ -10,6 +10,7 @@ public sealed class Coffre : IDisposable
     private readonly ConcurrentDictionary<string, (long Ou, int Taille)> _places = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _verrou = new();
     private readonly SafeFileHandle? _fichier;
+    private readonly bool _lectureSeule;
     private long _fin;
 
     /// <summary>signature : si le jeu ou l'outil a change, on repart de zero.</summary>
@@ -22,13 +23,14 @@ public sealed class Coffre : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Une autre fenetre de l'Atelier s'en sert deja : on travaille sans.
-            Serilog.Log.Warning("Cache indisponible : {Chemin} ({Cause})", chemin, e.Message);
-            return;
+            // L'editeur ou l'application s'en sert deja : on lit ce qu'il contient, sans y ecrire.
+            try { _fichier = File.OpenHandle(chemin, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, FileOptions.RandomAccess); _lectureSeule = true; }
+            catch (Exception f) when (f is IOException or UnauthorizedAccessException) { Serilog.Log.Warning("Cache indisponible : {Chemin} ({Cause})", chemin, e.Message); return; }
         }
         var entete = Encoding.UTF8.GetBytes($"HLCOFFRE1|{signature}\n");
         var lu = new byte[entete.Length];
         if (RandomAccess.Read(_fichier, lu, 0) == entete.Length && lu.AsSpan().SequenceEqual(entete)) { _fin = entete.Length; Parcourir(); return; }
+        if (_lectureSeule) return;
         RandomAccess.SetLength(_fichier, 0);
         RandomAccess.Write(_fichier, entete, 0);
         _fin = entete.Length;
@@ -50,7 +52,7 @@ public sealed class Coffre : IDisposable
             _places[Encoding.UTF8.GetString(t, 8, cle)] = (_fin + 8 + cle, donnees);
             _fin += 8 + cle + donnees;
         }
-        if (_fin < taille) RandomAccess.SetLength(_fichier!, _fin);
+        if (_fin < taille && !_lectureSeule) RandomAccess.SetLength(_fichier!, _fin);
     }
 
     public byte[]? Lire(string cle)
@@ -68,7 +70,7 @@ public sealed class Coffre : IDisposable
 
     public void Ecrire(string cle, byte[] donnees)
     {
-        if (_fichier is null) return;
+        if (_fichier is null || _lectureSeule) return;
         var k = Encoding.UTF8.GetBytes(cle);
         if (k.Length is 0 or > 1024) return;
         var bloc = new byte[8 + k.Length + donnees.Length];
