@@ -1,5 +1,11 @@
 # Versions
 
+## 0.13.1
+
+- L'application ne se ferme plus quand on réimporte un modèle pendant qu'elle l'affiche.
+- Nouveaux modèles : l'Atelier et le serveur disent clairement quoi faire, dans l'ordre. D'abord `ensure` dans la console, ensuite fermer le jeu et se reconnecter.
+- En jeu, `/<carte> check` dit si tes modèles ne sont pas encore arrivés chez toi.
+
 ## 0.13.0
 
 Tes modèles ne font plus planter le jeu, et tu peux mettre ta propre image sur un objet.

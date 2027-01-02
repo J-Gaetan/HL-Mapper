@@ -74,12 +74,19 @@ public sealed partial class Perso(string sortie)
         lock (_lus)
         {
             if (_lus.TryGetValue(nom, out x) && x.Date == date && x.Taille == taille && x.Notes == autre) return x.F;
-            var octets = File.ReadAllBytes(f.FullName); JsonObject n; try { n = notes.Exists ? JsonNode.Parse(File.ReadAllText(notes.FullName))!.AsObject() : []; } catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { n = []; }
+            byte[] octets; try { octets = Octets(f.FullName); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return x.F ?? throw new Probleme($"« {Joli(nom)} » est occupé par un autre programme. Réessaie dans un instant."); } // on garde l'ancien en attendant
+            JsonObject n; try { n = notes.Exists ? JsonNode.Parse(File.ReadAllText(notes.FullName))!.AsObject() : []; } catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { n = []; }
             var fiche = Preparer(Path.GetFileNameWithoutExtension(f.Name), f.FullName, octets, new Glb(octets), n["pied"] is JsonArray { Count: 3 } p ? [.. p.Select(v => v!.GetValue<float>())] : null);
             fiche.Source = n["source"]?.GetValue<string>() ?? ""; fiche.Titre = n["titre"]?.GetValue<string>() is { Length: > 0 } titre ? titre : Joli(fiche.Nom); fiche.Date = f.LastWriteTime; if (n["image"] is JsonArray { Count: 2 } t) (fiche.Image, fiche.Largeur, fiche.Hauteur) = (true, t[0]!.GetValue<int>(), t[1]!.GetValue<int>());
             _lus[nom] = (date, taille, autre, fiche);
             return fiche;
         }
+    }
+
+    /// <summary>Un fichier qu'on vient de remplacer reste parfois tenu un instant, par un antivirus ou par l'editeur web.</summary>
+    private static byte[] Octets(string f)
+    {
+        for (var essai = 0; ; essai++) try { using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); var o = new byte[s.Length]; s.ReadExactly(o); return o; } catch (IOException) when (essai < 8) { Thread.Sleep(40); }
     }
 
     private static Fiche Preparer(string nom, string fichier, byte[] octets, Glb g, float[]? pied)

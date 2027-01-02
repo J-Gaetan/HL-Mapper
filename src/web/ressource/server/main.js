@@ -8,6 +8,10 @@ const NAME = read("package.json").name;
 let MAP = read("map.json");
 const AREA = MAP.area && MAP.area !== "Overland" ? MAP.area : "";
 const PER_TICK = 100;
+/** Modeles importes : le serveur distribue ceux qu'il a trouves en lancant la ressource, et n'en prend de nouveaux qu'au lancement suivant. */
+const packs = () => { try { return (read("modeles.json").paquets || []).join("|"); } catch { return ""; } };
+const SERVED = packs();
+const waitingPacks = () => packs() !== SERVED && packs() !== "";
 
 const live = new Map(); // id -> { item, kind, handle }
 const npcIds = new Map(); // id reseau d'un PNJ -> id dans la map
@@ -179,11 +183,12 @@ const summary = () => `${live.size}/${ALL.length} elements places, ${hiddenByUs.
 /** L'Atelier lit ce fichier pour savoir ce que le serveur a vraiment place. Une seule fois par envoi. */
 function report() {
   console.log(summary());
+  if (waitingPacks()) console.warn(`De nouveaux modeles attendent : tape ensure ${NAME}, puis reconnecte-toi au jeu, dans cet ordre.`);
   if (!MAP.envoi) return;
   try {
     let known = null;
     try { known = read("etat.json").envoi; } catch { /* premier envoi */ }
-    if (known !== MAP.envoi) fs.writeFileSync(path.join(ROOT, "etat.json"), JSON.stringify({ envoi: MAP.envoi, places: live.size, total: ALL.length, masques: hiddenByUs.length, voulus: MAP.hide.length, scenes: (MAP.scenes || []).length, erreurs: errors.slice(0, 20) }));
+    if (known !== MAP.envoi) fs.writeFileSync(path.join(ROOT, "etat.json"), JSON.stringify({ envoi: MAP.envoi, places: live.size, total: ALL.length, masques: hiddenByUs.length, voulus: MAP.hide.length, scenes: (MAP.scenes || []).length, attente: waitingPacks(), erreurs: errors.slice(0, 20) }));
   } catch { /* dossier protege : l'Atelier s'en passera */ }
 }
 
@@ -316,6 +321,8 @@ Events.onClient(`${NAME}:checked`, (player, result) => {
   const models = new Set([...live.values()].filter((e) => failed.has(e.handle.id)).map((e) => e.item.model));
   player.sendChat(`${NAME} : ${Number(result.live)} visibles, ${failed.size} en erreur, ${Number(result.far)} pas encore charges.`);
   for (const model of models) console.warn(`Modele introuvable chez ${player.nickname} : ${model}`);
+  if (waitingPacks()) player.sendChat(`De nouveaux modeles attendent : tape ensure ${NAME} dans la console du serveur, puis reconnecte-toi.`);
+  else if ([...models].some((m) => m.startsWith("/Game/Mods/"))) player.sendChat("Ton jeu n'a pas encore recu les modeles importes : ferme-le, puis reconnecte-toi.");
 });
 
 Events.on("playerDisconnected", (player) => waiting.delete(player.id));
