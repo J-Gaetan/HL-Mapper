@@ -68,7 +68,7 @@ public sealed unsafe partial class Application
     {
         var a = _atelier!; var e = Etat();
         if (e.S("ressources") == "" && e.O("distant") is null) { Fenetrer("Où est ton serveur ?", () => { ImGui.PushTextWrapPos(0); ImGui.TextUnformatted("Indique dans les Réglages où se trouve ton serveur Arcane MP : un dossier de ce PC, ou une autre machine en SFTP. Ensuite, ce bouton y enverra ta carte en un clic, et le serveur la rechargera tout seul."); ImGui.PopTextWrapPos(); ImGui.Spacing(); if (Fort("Ouvrir les Réglages")) OuvrirReglages(); ImGui.SameLine(); if (Bout("Plus tard")) Fermer(); }); return; }
-        if (a.RienAEnvoyer) throw new Probleme("Rien à envoyer : tu n'as encore rien changé."); if (a.Nom is null or Atelier.Brouillon) { Exporter("projet"); return; } // il lui faut un nom
+        if (a.RienAEnvoyer && _serveur.S("cle") != "changements") throw new Probleme("Rien à envoyer : ta carte est vide."); // vidée après un envoi, elle part quand meme : le serveur enleve tout if (a.Nom is null or Atelier.Brouillon) { Exporter("projet"); return; } // il lui faut un nom
         VersArcane(a.Nom, true, null);
     }
     private void VersArcane(string nom, bool discret, Action<string>? echec, bool sansModeles = false)

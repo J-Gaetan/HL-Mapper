@@ -10,6 +10,7 @@ L'interface te dit où tu en es, et range mieux ce qui était caché. Les couleu
 - Barre d'outils allégée : les outils de tous les jours restent, les autres sont dans les menus Fichier et Vue.
 - Recherche en français : « tonneau », « porte », « fumée », « bois », « bibliothèque »… pour les modèles, les effets, les sons, les matières et les lieux. Les noms du jeu marchent toujours.
 - Scènes : « Voir un exemple » pose devant toi une petite scène toute faite, à lire puis à modifier.
+- Une carte que tu as vidée peut s'envoyer : le serveur enlève alors ce qu'il avait. Avant, l'Atelier refusait et les anciens objets restaient en jeu.
 - Serveur : un joueur qui se déconnecte est maintenant bien oublié par les scènes.
 
 Les programmes du serveur ont changé : après ton prochain envoi, tape une fois `ensure <carte>` dans sa console.

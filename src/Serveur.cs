@@ -873,7 +873,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         actifs += genres.Values.Sum(g => g.Count);
         foreach (var (genre, max, quoi) in new[] { ("labels", 512, "textes"), ("zones", 4096, "zones"), ("barriers", 1024, "murs invisibles") })
             if (genres[genre].Count > max) throw new Probleme($"Trop de {quoi} : {max} au plus.");
-        if (cacher.Count + objets.Count + actifs + verrous.Count == 0) throw new Probleme("Rien à exporter : tu n'as encore rien changé.");
+        if (cacher.Count + objets.Count + actifs + verrous.Count == 0 && !File.Exists(Path.Combine(cible, "map.json"))) throw new Probleme("Rien à exporter : tu n'as encore rien changé.");
         if (cacher.Count > 50000) throw new Probleme("Arcane MP masque au plus 50 000 objets.");
 
         // Les programmes de la ressource sont les memes pour toutes les cartes : tant qu'ils ne changent pas, map.json suffit et le serveur le relit tout seul.

@@ -23,5 +23,5 @@ export function creerVoyant({ nom, fenetre, fermer, envoyer, reglages, copier })
   }
   const ouvrir = () => { if (!su) return; corps = fenetre(...contenu()); corps.su = JSON.stringify(su); voir(); };
   $('voyant').onclick = ouvrir; document.addEventListener('visibilitychange', () => { if (!document.hidden) voir(); });
-  return { voir, ouvrir };
+  return { voir, ouvrir, aEnvoyer: () => su?.cle === 'changements' };
 }

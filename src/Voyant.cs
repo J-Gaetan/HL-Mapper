@@ -97,8 +97,8 @@ public sealed class Voyant(Reglages r, Projets projets, Func<string> racine)
         {
             var etapes = new List<Etape>(); var (cle, texte) = ("", ""); void Ajouter(string c, string t, params Etape[] l) { if (cle == "") (cle, texte) = (c, t); etapes.AddRange(l); }
             var disque = SurDisque(cible); var muet = Muet(nom, e); var paquets = PaquetsDe(cible); var modeles = paquets != "" && paquets != (e["servis"]?.GetValue<string>() ?? "");
-            if (note is null || disque != attendue) Ajouter("changements", "À renvoyer", new Etape("L'Atelier a évolué depuis ton dernier envoi : clique sur « Envoyer »."));
-            else if (empreinte != (note["empreinte"]?.GetValue<string>() ?? "")) Ajouter("changements", "Changements à envoyer", new Etape("Clique sur « Envoyer » : ta carte a changé depuis le dernier envoi."));
+            if (note is null || disque != attendue) Ajouter("changements", "À renvoyer", new Etape(vide ? "Ta carte est vide maintenant, mais ce que tu avais envoyé est encore en jeu. Clique sur « Envoyer » pour l'enlever." : "L'Atelier a évolué depuis ton dernier envoi : clique sur « Envoyer »."));
+            else if (empreinte != (note["empreinte"]?.GetValue<string>() ?? "")) Ajouter("changements", "Changements à envoyer", new Etape(vide ? "Ta carte est vide maintenant, mais ce que tu avais envoyé est encore en jeu. Clique sur « Envoyer » pour l'enlever." : "Clique sur « Envoyer » : ta carte a changé depuis le dernier envoi."));
             if (cle == "")
             {
                 var change = disque != (e["version"]?.GetValue<string>() ?? "") || modeles; var recu = e["envoi"]?.GetValue<string>() == note!["envoi"]?.GetValue<string>();
