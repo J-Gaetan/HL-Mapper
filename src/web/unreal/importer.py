@@ -47,95 +47,39 @@ def import_texture(item, dest):
 
 
 def make_material(item, dest, textures):
-    """Un materiau par emplacement : l'image multipliee par sa teinte, le relief, la rugosite et le metal."""
+    """Un materiau d'attente : il tient les images ensemble. L'Atelier le remplace ensuite par un materiau du jeu."""
     material = TOOLS.create_asset(item["name"], dest, unreal.Material, unreal.MaterialFactoryNew())
     if material is None:
         raise RuntimeError("materiau refuse : " + item["name"])
-    row = [0]
 
-    def node(kind, **values):
-        row[0] += 1
-        made = MATERIALS.create_material_expression(material, kind, -700 + 250 * (row[0] % 2), 160 * row[0])
-        for key, value in values.items():
-            made.set_editor_property(key, value)
-        return made
-
-    def sample(name, sampler):
-        return node(unreal.MaterialExpressionTextureSample, texture=textures[name], sampler_type=sampler)
-
-    def times(a, pin, b):
-        made = node(unreal.MaterialExpressionMultiply)
-        MATERIALS.connect_material_expressions(a, pin, made, "A")
-        MATERIALS.connect_material_expressions(b, "", made, "B")
-        return made
-
-    def number(value):
-        return node(unreal.MaterialExpressionConstant, r=float(value))
-
-    def color(value):
-        return node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(float(value[0]), float(value[1]), float(value[2]), 1.0))
-
-    def plug(a, pin, where):
-        if not MATERIALS.connect_material_property(a, pin, where):
+    def plug(name, sampler, pin, where, row):
+        if not name:
+            return
+        made = MATERIALS.create_material_expression(material, unreal.MaterialExpressionTextureSample, -500, 260 * row)
+        made.set_editor_property("texture", textures[name])
+        made.set_editor_property("sampler_type", sampler)
+        if not MATERIALS.connect_material_property(made, pin, where):
             raise RuntimeError("branchement refuse sur " + item["name"])
 
-    material.set_editor_property("two_sided", bool(item["two_sided"]))
-    blend = item["blend"]
-    if blend == "masque":
-        material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
-        material.set_editor_property("opacity_mask_clip_value", float(item["clip"]))
-    elif blend == "transparent":
-        material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-        material.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE)
-
-    tint = item["tint"]
-    plain = all(abs(v - 1.0) < 0.001 for v in tint[:3])
-    base = sample(item["base"], unreal.MaterialSamplerType.SAMPLERTYPE_COLOR) if item["base"] else None
-    if base is None:
-        plug(color(tint), "", P.MP_BASE_COLOR)
-    elif plain:
-        plug(base, "RGB", P.MP_BASE_COLOR)
-    else:
-        plug(times(base, "RGB", color(tint)), "", P.MP_BASE_COLOR)
-
-    if blend != "opaque":
-        where = P.MP_OPACITY_MASK if blend == "masque" else P.MP_OPACITY
-        if base is None:
-            plug(number(tint[3]), "", where)
-        elif tint[3] >= 0.999:
-            plug(base, "A", where)
-        else:
-            plug(times(base, "A", number(tint[3])), "", where)
-
-    if item["normal"]:
-        plug(sample(item["normal"], unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL), "RGB", P.MP_NORMAL)
-    if item["surface"]:
-        surface = sample(item["surface"], unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
-        plug(times(surface, "R", number(item["metallic"])), "", P.MP_METALLIC)
-        plug(times(surface, "G", number(item["roughness"])), "", P.MP_ROUGHNESS)
-    else:
-        plug(number(item["metallic"]), "", P.MP_METALLIC)
-        plug(number(item["roughness"]), "", P.MP_ROUGHNESS)
-    if max(item["glow"]) > 0:
-        if item["light"]:
-            plug(times(sample(item["light"], unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), "RGB", color(item["glow"])), "", P.MP_EMISSIVE_COLOR)
-        else:
-            plug(color(item["glow"]), "", P.MP_EMISSIVE_COLOR)
+    sampler = unreal.MaterialSamplerType
+    plug(item["base"], sampler.SAMPLERTYPE_COLOR, "RGB", P.MP_BASE_COLOR, 0)
+    plug(item["normal"], sampler.SAMPLERTYPE_NORMAL, "RGB", P.MP_NORMAL, 1)
+    plug(item["surface"], sampler.SAMPLERTYPE_MASKS, "G", P.MP_ROUGHNESS, 2)
+    plug(item["light"], sampler.SAMPLERTYPE_COLOR, "RGB", P.MP_EMISSIVE_COLOR, 3)
     MATERIALS.recompile_material(material)
     ASSETS.save_loaded_asset(material, False)
     return material
 
 
-def import_mesh(item, dest, own_materials):
-    """own_materials faux : Unreal fait lui-meme des materiaux simples, a partir du FBX."""
+def import_mesh(item, dest):
     ui = unreal.FbxImportUI()
     ui.set_editor_property("automated_import_should_detect_type", False)
     ui.set_editor_property("mesh_type_to_import", unreal.FBXImportType.FBXIT_STATIC_MESH)
     ui.set_editor_property("import_mesh", True)
     ui.set_editor_property("import_as_skeletal", False)
     ui.set_editor_property("import_animations", False)
-    ui.set_editor_property("import_materials", not own_materials)
-    ui.set_editor_property("import_textures", not own_materials)
+    ui.set_editor_property("import_materials", False)
+    ui.set_editor_property("import_textures", False)
     data = ui.get_editor_property("static_mesh_import_data")
     data.set_editor_property("combine_meshes", True)
     data.set_editor_property("transform_vertex_to_absolute", True)
@@ -180,15 +124,9 @@ def main():
     try:
         meshes, dest = [], job["content_path"]
         for item in job["meshes"]:
-            mesh = import_mesh(item, dest, True)
-            try:
-                textures = {t["name"]: import_texture(t, dest) for t in item["textures"]}
-                dress(mesh, item, dest, textures)
-            except Exception:
-                # Mieux vaut des materiaux simples qu'un modele perdu.
-                result["notes"].append(item["name"] + " : " + traceback.format_exc())
-                unreal.log_warning(traceback.format_exc())
-                mesh = import_mesh(item, dest, False)
+            mesh = import_mesh(item, dest)
+            textures = {t["name"]: import_texture(t, dest) for t in item["textures"]}
+            dress(mesh, item, dest, textures)
             walkable(mesh)
             meshes.append(mesh)
             result["faits"].append(item["name"])

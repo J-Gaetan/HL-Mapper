@@ -1,5 +1,18 @@
 # Versions
 
+## 0.13.0
+
+Tes modèles ne font plus planter le jeu, et tu peux mettre ta propre image sur un objet.
+
+- Modèles importés : le jeu plantait en les chargeant. Hogwarts Legacy tourne sur un Unreal 4.27 modifié, et l'Atelier met maintenant le paquet à son format. Renvoie ta carte : la conversion se refait une fois.
+- Leurs matériaux s'appuient sur ceux du jeu, avec tes images : couleur, relief, métal et rugosité, lueur, découpe, transparence.
+- Leurs collisions suivent le modèle triangle par triangle, avec le moteur physique du jeu.
+- Ta propre image sur un objet : clique-le, puis Matières > Changer > « Mettre mon image ». Tu règles combien de fois elle se répète.
+- « Enregistrer l'image actuelle » te donne l'image d'un objet du jeu, à retoucher puis à remettre.
+- Une image importée se pose aussi toute seule, comme une affiche.
+- Objets composés (coffres, miroirs, façades) : leurs matières se changent partie par partie.
+- « Envoyer sans lui » retire du serveur un ancien paquet qui faisait planter le jeu.
+
 ## 0.12.0
 
 Le sol et la végétation ressemblent enfin au jeu, et tu peux apporter tes propres modèles.

@@ -26,17 +26,44 @@ public sealed partial class Perso(string sortie)
         public DateTime Date;
         /// <summary>Ce qu'on retire aux positions pour que le modele se tienne par son pied. Nul si son auteur l'avait bien place.</summary>
         public float[]? Pied;
+        /// <summary>Une image a toi, posee sur un panneau : elle sert surtout de matiere pour les autres objets.</summary>
+        public bool Image; public int Largeur, Hauteur;
+        /// <summary>Combien de fois l'image se repete, quand elle habille un objet. En jeu, chaque repetition est une matiere a part.</summary>
+        public float Fois = 1;
         public Forme Forme = new();
         public string Chemin => $"{Racine}{Nom}.{Nom}";
         public string Sous(string quoi) => $"{Racine}{Nom}/{Version}/{quoi}.{quoi}";
+        /// <summary>Ce qu'il faut demander pour retrouver cette fiche, sa repetition comprise.</summary>
+        public string Demande => Fois == 1 ? Chemin : Habiller(Sous("M1"), Fois);
     }
 
     private readonly ConcurrentDictionary<string, (long Date, long Taille, long Notes, Fiche F)> _lus = new(StringComparer.OrdinalIgnoreCase);
 
-    [GeneratedRegex(@"^/Perso/([A-Za-z0-9_]+)(?:/([0-9a-f]{8})/(?:([MTNS])(\d+)|\w+))?\.", RegexOptions.IgnoreCase)] private static partial Regex Forme_();
+    [GeneratedRegex(@"^/Perso/([A-Za-z0-9_]+)(?:/([0-9a-f]{8})/(?:([MTNS])(\d+)(?:x(\d+))?|\w+))?\.", RegexOptions.IgnoreCase)] private static partial Regex Forme_();
     private static (string Nom, char Genre, int Numero) Decouper(string chemin) => Forme_().Match(chemin) is { Success: true } m ? (m.Groups[1].Value, m.Groups[3].Success ? char.ToUpperInvariant(m.Groups[3].Value[0]) : ' ', m.Groups[4].Success ? int.Parse(m.Groups[4].Value) : 0) : throw new Probleme($"Modèle importé introuvable : {chemin}");
 
     public Fiche Lire(string chemin) => Ouvrir(Decouper(chemin).Nom);
+
+    // ---------------------------------------------------------------- tes images, comme matieres
+
+    private static float FoisDe(string chemin) => Forme_().Match(chemin) is { Success: true } m && m.Groups[5].Success && int.TryParse(m.Groups[5].Value, out var n) ? Math.Clamp(n, 1, 100_000) / 100f : 1;
+    /// <summary>La meme matiere, son image repetee : M1x250 la montre deux fois et demie.</summary>
+    public static string Habiller(string matiere, float fois)
+    {
+        var n = (int) MathF.Round(Math.Clamp(fois, .01f, 1000) * 100); var quoi = "M" + Math.Max(1, Decouper(matiere).Numero) + (n == 100 ? "" : "x" + n);
+        return matiere[..(matiere.LastIndexOf('/') + 1)] + quoi + "." + quoi;
+    }
+    /// <summary>Les memes habits, avec la version actuelle de tes images : une carte enregistree avant qu'une image change montre la nouvelle.</summary>
+    public string Actualiser(string habits) => !habits.Contains(Racine, StringComparison.OrdinalIgnoreCase) ? habits : Versions().Replace(habits, m => { try { return $"{Racine}{m.Groups[1].Value}/{Ouvrir(m.Groups[1].Value).Version}/"; } catch (Probleme) { return m.Value; } });
+    [GeneratedRegex("/Perso/([A-Za-z0-9_]+)/[0-9a-f]{8}/", RegexOptions.IgnoreCase)] private static partial Regex Versions();
+    /// <summary>Le modele, ou la matiere avec sa repetition, tel qu'il faut le convertir pour le jeu.</summary>
+    public Fiche Voulue(string chemin)
+    {
+        var (nom, genre, _) = Decouper(chemin); var f = Ouvrir(nom); var fois = genre == 'M' ? FoisDe(chemin) : 1;
+        return fois == 1 ? f : new Fiche { Nom = f.Nom, Fichier = f.Fichier, Version = f.Version, Empreinte = f.Empreinte, Glb = f.Glb, Source = f.Source, Titre = f.Titre, Date = f.Date, Pied = f.Pied, Forme = f.Forme, Image = f.Image, Largeur = f.Largeur, Hauteur = f.Hauteur, Fois = fois };
+    }
+    /// <summary>Rang, dans le modele, du premier morceau qui porte cette matiere : il donne son nom en jeu.</summary>
+    public static int Rang(Fiche f, string chemin) { var n = Decouper(chemin).Numero; return Math.Max(0, f.Forme.Sections.FindIndex(s => Decouper(s.Matiere).Numero == n)); }
 
     private Fiche Ouvrir(string nom)
     {
@@ -49,7 +76,7 @@ public sealed partial class Perso(string sortie)
             if (_lus.TryGetValue(nom, out x) && x.Date == date && x.Taille == taille && x.Notes == autre) return x.F;
             var octets = File.ReadAllBytes(f.FullName); JsonObject n; try { n = notes.Exists ? JsonNode.Parse(File.ReadAllText(notes.FullName))!.AsObject() : []; } catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { n = []; }
             var fiche = Preparer(Path.GetFileNameWithoutExtension(f.Name), f.FullName, octets, new Glb(octets), n["pied"] is JsonArray { Count: 3 } p ? [.. p.Select(v => v!.GetValue<float>())] : null);
-            fiche.Source = n["source"]?.GetValue<string>() ?? ""; fiche.Titre = n["titre"]?.GetValue<string>() is { Length: > 0 } titre ? titre : Joli(fiche.Nom); fiche.Date = f.LastWriteTime;
+            fiche.Source = n["source"]?.GetValue<string>() ?? ""; fiche.Titre = n["titre"]?.GetValue<string>() is { Length: > 0 } titre ? titre : Joli(fiche.Nom); fiche.Date = f.LastWriteTime; if (n["image"] is JsonArray { Count: 2 } t) (fiche.Image, fiche.Largeur, fiche.Hauteur) = (true, t[0]!.GetValue<int>(), t[1]!.GetValue<int>());
             _lus[nom] = (date, taille, autre, fiche);
             return fiche;
         }
@@ -93,7 +120,7 @@ public sealed partial class Perso(string sortie)
         var m = g.Matieres[n - 1]; var couleur = m.Couleur >= 0 ? f.Sous("T" + m.Couleur) : ""; var blanche = m.Teinte[0] == 1 && m.Teinte[1] == 1 && m.Teinte[2] == 1;
         // Une lueur sans couleur, comme une vitre eclairee, se montre de sa propre couleur.
         var (teinte, image) = (m.Teinte[..3], couleur); if (m.Lueur >= 0 && image == "" && teinte.Max() < .1f) (image, teinte, blanche) = (f.Sous("T" + m.Lueur), [1, 1, 1], true); else if (image == "" && m.Eclat.Max() > teinte.Max()) teinte = [.. m.Eclat.Select(v => MathF.Min(1, v))];
-        return new Matiere(chemin, image, m.Normale >= 0 ? f.Sous("N" + m.Normale) : "", m.Surface >= 0 ? f.Sous("S" + m.Surface) : "", "MRO", m.Fond == "opaque" ? "" : image, "a", blanche && image != "" ? null : teinte, m.Fond, m.Seuil, m.DeuxFaces, Force: m.Fond == "transparent" ? m.Teinte[3] : 1);
+        return new Matiere(chemin, image, m.Normale >= 0 ? f.Sous("N" + m.Normale) : "", m.Surface >= 0 ? f.Sous("S" + m.Surface) : "", "MRO", m.Fond == "opaque" ? "" : image, "a", blanche && image != "" ? null : teinte, m.Fond, m.Seuil, m.DeuxFaces, Echelle: FoisDe(chemin), Force: m.Fond == "transparent" ? m.Teinte[3] : 1);
     }
 
     /// <summary>L'image d'un modele importe. N : un relief, range comme ceux du jeu, le vert a l'envers. S : metal, rugosite, ombre, dans l'ordre du jeu.</summary>
@@ -105,7 +132,7 @@ public sealed partial class Perso(string sortie)
 
     // ---------------------------------------------------------------- importer, retirer
 
-    public static string Joli(string nom) => Regex.Replace(nom, "^SM_", "").Replace('_', ' ');
+    public static string Joli(string nom) => Regex.Replace(nom, "^SM_(Img_)?", "").Replace('_', ' ');
 
     private const string Accents = "àâäáãåçéèêëîïíìñôöóòõûüùúÿ", Lettres = "aaaaaaceeeeiiiinooooouuuuy";
     /// <summary>Un nom que le jeu accepte : lettres sans accent, chiffres et _.</summary>
@@ -115,9 +142,13 @@ public sealed partial class Perso(string sortie)
         var n = Regex.Replace(Regex.Replace(s.ToString(), "^(SM|sm)_", ""), "_+", "_").Trim('_'); if (n.Length > 40) n = n[..40].TrimEnd('_'); if (n == "") n = "Modele"; return "SM_" + char.ToUpperInvariant(n[0]) + n[1..];
     }
 
-    /// <summary>Ajoute un fichier aux modeles importes. mode : "" demande s'il y en a deja un du meme nom, "remplacer" ou "garder" les deux.</summary>
+    public static string NommerImage(string libre) => Nommer("Img " + Regex.Replace(libre, "^SM_Img_", "", RegexOptions.IgnoreCase));
+
+    /// <summary>Ajoute un fichier aux modeles importes, .glb ou image. mode : "" demande s'il y en a deja un du meme nom, "remplacer" ou "garder" les deux.</summary>
     public (Fiche? F, bool Existe, bool Remplace) Importer(byte[] octets, string nomVoulu, string source, string mode)
     {
+        int[]? image = null; if (!octets.AsSpan().StartsWith("glTF"u8)) { (octets, var l, var h) = Panneau.Faire(octets); image = [l, h]; }
+        string Nommer(string n) => image is null ? Perso.Nommer(n) : NommerImage(n);
         var g = new Glb(octets); var nom = Nommer(nomVoulu); var deja = File.Exists(Path.Combine(Dossier, nom + ".glb"));
         if (deja && mode is not ("remplacer" or "garder"))
         {
@@ -129,7 +160,7 @@ public sealed partial class Perso(string sortie)
         float[]? pied = null; var b = g.Forme.Boite()!; var d = new[] { b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2] }; var large = MathF.Max(.5f, MathF.Max(d[0], MathF.Max(d[1], d[2])) * .5f);
         if (Enumerable.Range(0, 3).Any(i => b[0][i] > large || b[1][i] < -large)) pied = [(b[0][0] + b[1][0]) / 2, b[0][1], (b[0][2] + b[1][2]) / 2];
         var titre = Regex.Replace(nomVoulu.Trim(), "^SM_", "", RegexOptions.IgnoreCase).Replace('_', ' ').Trim(); if (titre.Length > 60) titre = titre[..60]; if (Nommer(titre) != nom) titre = Joli(nom); // « Maison hantée » se lit mieux que son nom en jeu
-        Directory.CreateDirectory(Dossier); var f = Path.Combine(Dossier, nom + ".glb"); File.WriteAllBytes(f + ".tmp", octets); Projets.Ecrire(Path.ChangeExtension(f, ".json"), new JsonObject { ["titre"] = titre, ["source"] = source, ["pied"] = pied is null ? null : new JsonArray([.. pied.Select(v => (JsonNode) v)]) }); File.Move(f + ".tmp", f, true);
+        Directory.CreateDirectory(Dossier); var f = Path.Combine(Dossier, nom + ".glb"); File.WriteAllBytes(f + ".tmp", octets); Projets.Ecrire(Path.ChangeExtension(f, ".json"), new JsonObject { ["titre"] = titre, ["source"] = source, ["image"] = image is null ? null : new JsonArray(image[0], image[1]), ["pied"] = pied is null ? null : new JsonArray([.. pied.Select(v => (JsonNode) v)]) }); File.Move(f + ".tmp", f, true);
         return (Ouvrir(nom), false, deja);
     }
 
@@ -143,6 +174,7 @@ public sealed partial class Perso(string sortie)
     /// <summary>Notes pour l'utilisateur : ce que le lecteur a remarque, et la taille si elle est etrange.</summary>
     public static List<string> Notes(Fiche f)
     {
+        if (f.Image) return [$"Image de {f.Largeur} × {f.Hauteur}. Elle se pose comme une affiche. Pour en habiller un objet : clique-le, puis Matières > Changer."];
         var l = f.Glb.Notes.ToList(); if (f.Pied is not null) l.Add("Il était loin du centre de Blender : l'Atelier le tient par son pied, au milieu.");
         if (f.Forme.Boite() is { } b) { var m = Enumerable.Range(0, 3).Max(i => b[1][i] - b[0][i]); if (m < .03f) l.Add($"Il ne mesure que {m * 100:0.#} cm. Vérifie son échelle dans Blender : Ctrl+A, Échelle."); else if (m > 800) l.Add($"Il mesure {m:0} m. Vérifie son échelle dans Blender : Ctrl+A, Échelle."); }
         if (f.Forme.Indices.Length / 3 > 300_000) l.Add($"Il est lourd : {f.Forme.Indices.Length / 3:N0} triangles. Un modèle du jeu en a rarement plus de 50 000.".Replace(',', ' '));

@@ -205,6 +205,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
             case "dossier": return ("application/json", Json(q["q"] is { Length: > 0 } cherche ? Explorer().Chercher(cherche) : Explorer().Dossier(q["c"] ?? "")));
             case "fichier": return ("application/json", Json(Explorer().Fichier(Fiche(q["c"]), q["ext"] ?? "")));
             case "image": return ("image/png", Image(Chemin(q["c"])));
+            case "matiere-image": return ("image/png", ImageDeMatiere(Chemin(q["c"])));
             case "sol": return ("application/json", Json(new { images = Sol.Images.Length, aspects = Sol.Aspects.Select(a => new { image = Sol.ImageDe(a.Image), tuile = a.Tuile, loin = Sol.ImageDe(a.Loin == "" ? a.Image : a.Loin), tuileLoin = a.TuileLoin, raide = a.Raide }) }));
             case "zone": return ("application/json", Json(Lire(corps())));
             case "monde": return ("application/json", Monde());
@@ -309,6 +310,11 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
     private static string Fiche(string? c) => c is not null && Regex.IsMatch(c, @"^/[^\\:*?""<>|.]+$") ? c : throw new Probleme("Chemin inattendu.");
 
     private byte[] Image(string chemin) { Pret(); return _textures!.Png(chemin); }
+    /// <summary>L'image que montre une matiere, avec sa teinte : de quoi la repeindre puis la remettre.</summary>
+    public byte[] ImageDeMatiere(string chemin)
+    {
+        Pret(); var m = _matieres!.Lire(chemin); return m.Couleur == "" ? throw new Probleme("Cette matière n'a pas d'image : elle est d'une seule couleur, ou calculée par le jeu.") : _textures!.PngVu(m);
+    }
 
     // ---------------------------------------------------------------- modeles importes
 
@@ -316,7 +322,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
 
     private static object Decrire(Perso.Fiche f)
     {
-        var b = f.Forme.Boite()!; return new { chemin = f.Chemin, nom = f.Titre, version = f.Version, date = f.Date.ToString("yyyy-MM-dd HH:mm"), source = f.Source, triangles = f.Forme.Indices.Length / 3, matieres = f.Forme.Sections.Count, taille = new[] { b[1][0] - b[0][0], b[1][2] - b[0][2], b[1][1] - b[0][1] }, notes = Perso.Notes(f) };
+        var b = f.Forme.Boite()!; return new { chemin = f.Chemin, nom = f.Titre, version = f.Version, date = f.Date.ToString("yyyy-MM-dd HH:mm"), source = f.Source, triangles = f.Forme.Indices.Length / 3, matieres = f.Forme.Sections.Count, taille = new[] { b[1][0] - b[0][0], b[1][2] - b[0][2], b[1][1] - b[0][1] }, notes = Perso.Notes(f), image = f.Image, matiere = f.Sous("M1") };
     }
 
     /// <summary>Ajoute un .glb aux modeles de l'utilisateur. existe : il y en a deja un de ce nom, a lui de choisir.</summary>
@@ -326,12 +332,14 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         return existe ? new JsonObject { ["existe"] = true, ["nom"] = Perso.Joli(Perso.Nommer(nom)) } : new JsonObject { ["modele"] = JsonNode.Parse(Json(Decrire(f!))), ["remplace"] = remplace };
     }
 
-    private static List<string> Importes(JsonObject d) => d["objets"]!.AsArray().Select(o => o!["modele"]?.GetValue<string>() ?? "").Where(Perso.Est).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    private static IEnumerable<KeyValuePair<int, string>> Habits(string? h) => (h ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('=', 2)).Where(x => x.Length == 2 && int.TryParse(x[0], out _)).Select(x => KeyValuePair.Create(int.Parse(x[0]), x[1]));
+    /// <summary>Ce que la carte emploie a toi : modeles poses, et images qui habillent des objets.</summary>
+    private static List<string> Importes(JsonObject d) => d["objets"]!.AsArray().SelectMany(o => Habits(o!["habits"]?.GetValue<string>()).Select(h => h.Value).Prepend(o["modele"]?.GetValue<string>() ?? "")).Where(Perso.Est).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     private object Convertir(JsonObject d)
     {
         var nom = Nom(d["nom"]?.GetValue<string>()); if (d["unreal"]?.GetValue<string>() is { Length: > 0 } ou) { r.Unreal = Conversion.Verifier(ou); r.Ecrire(); }
-        _conversion.Lancer(nom, [.. d["modeles"]!.AsArray().Select(m => Pret().Item1.Perso.Lire(Chemin(m!.GetValue<string>()))).DistinctBy(f => f.Nom)]); return _conversion.Etat();
+        _conversion.Lancer(nom, [.. d["modeles"]!.AsArray().Select(m => Pret().Item1.Perso.Voulue(Chemin(m!.GetValue<string>()))).DistinctBy(Conversion.NomEnJeu)]); return _conversion.Etat();
     }
 
     private Figures? _figures;
@@ -351,10 +359,12 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         if (poses && pose is null) return new { pret = false };
         var mots = texte.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         List<string> tous;
+        // Tes images se proposent avant les matieres du jeu.
+        var images = genre == "matieres" && !poses ? jeu.Perso.Liste().Where(f => f.Image && mots.All(m => f.Titre.Contains(m, StringComparison.OrdinalIgnoreCase) || f.Nom.Contains(m, StringComparison.OrdinalIgnoreCase))).Select(f => f.Sous("M1")).ToList() : [];
         if (genre == "perso") tous = [.. jeu.Perso.Liste().Select(f => f.Chemin)]; else
         lock (_verrou) tous = genre == "sons" ? jeu.Sons() : jeu.Fiches(genre switch { "vivants" => "SK_", "matieres" => "MI_", "effets" => "VFX_NS_", _ => "SM_" });
         var trouves = tous.Where(c => mots.All(m => c.Contains(m, StringComparison.OrdinalIgnoreCase)) && (pose is null || pose(c))).ToList();
-        return new { total = trouves.Count, modeles = trouves.Take(240) };
+        return new { total = images.Count + trouves.Count, modeles = images.Concat(trouves).Take(240) };
     }
 
     private object Lire(JsonObject d)
@@ -720,9 +730,9 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         var nom = Nom(d["nom"]?.GetValue<string>());
         if (nom == "hlmap-scanner") throw new Probleme("Ce nom est réservé.");
         // Modeles importes : sans leur conversion, personne ne les verrait en jeu. On le dit avant de toucher au serveur.
-        var importes = Importes(d).Select(c => { try { return Pret().Item1.Perso.Lire(c); } catch (Probleme) { return null; } }).Where(f => f is not null).Select(f => f!).ToList();
+        var importes = Importes(d).Select(c => { try { return Pret().Item1.Perso.Voulue(c); } catch (Probleme) { return null; } }).Where(f => f is not null).Select(f => f!).DistinctBy(Conversion.NomEnJeu).ToList();
         var prets = importes.Count > 0 ? _conversion.Prete(nom, importes) : null;
-        if (importes.Count > 0 && prets is null && d["sansModeles"]?.GetValue<bool>() != true) return new { aConvertir = importes.Select(f => f.Chemin), noms = importes.Select(f => f.Titre), unreal = _conversion.Unreal(), nom };
+        if (importes.Count > 0 && prets is null && d["sansModeles"]?.GetValue<bool>() != true) return new { aConvertir = importes.Select(f => f.Demande), noms = importes.Select(f => f.Titre).Distinct(), images = importes.Where(f => f.Image).Select(f => f.Titre).Distinct().Count(), unreal = _conversion.Unreal(), nom };
         var loin = r.Distant.Actif;
         var racine = Racine;
         if (!loin && r.Ressources != "" && !Directory.Exists(racine)) throw new Probleme($"Dossier introuvable : {racine}");
@@ -774,8 +784,10 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
                 ["collision"] = o["collision"]?.GetValue<bool>() ?? true, ["streamRange"] = 50000,
             };
             // Arcane MP remplace au plus 16 materiaux par objet, emplacements 0 a 63.
-            var habits = (o["habits"]?.GetValue<string>() ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries).Select(h => h.Split('=', 2)).Where(h => h.Length == 2 && int.TryParse(h[0], out var n) && n < 64).Take(16);
-            var remplaces = new JsonObject(habits.Select(h => KeyValuePair.Create(h[0], (JsonNode?) h[1])));
+            // Une image a toi pas encore convertie, ou retiree depuis : l'objet garde sa matiere d'origine plutot qu'un damier.
+            string? EnJeu(string m) { if (!Perso.Est(m)) return m; if (prets is null) return null; try { return Conversion.MatiereEnJeu(nom, Pret().Item1.Perso.Voulue(m), m); } catch (Probleme) { return null; } }
+            var habits = Habits(o["habits"]?.GetValue<string>()).Where(h => h.Key is >= 0 and < 64).Select(h => (h.Key, M: EnJeu(h.Value))).Where(h => h.M is not null).Take(16);
+            var remplaces = new JsonObject(habits.Select(h => KeyValuePair.Create(h.Key.ToString(), (JsonNode?) h.M)));
             if (remplaces.Count > 0) element["materials"] = remplaces;
             if (o["plus"] is JsonObject plus) Plus(element, plus, nomObjet);
             objets.Add(element);
@@ -887,20 +899,20 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         var paquets = Paquets(cible, nom, importes.Count > 0, prets);
         Ecrire(Path.Combine(cible, "map.json"), carte); // en dernier : c'est lui que le serveur surveille
         if (loin) r.Distant.Deposer(nom, cible, programmes, paquets);
-        return new { dossier = loin ? $"{r.Distant.Adresse} : {r.Distant.Dossier}/{nom}" : cible, distant = loin, places = objets.Count, vivants = actifs, masques = cacher.Count, murs = murs.Count, surServeur = loin || r.Ressources != "", nouveau, programmes, envoi, modeles = importes.Count, paquets = paquets is not null, invisibles = prets is null ? importes.Count : 0 };
+        return new { dossier = loin ? $"{r.Distant.Adresse} : {r.Distant.Dossier}/{nom}" : cible, distant = loin, places = objets.Count, vivants = actifs, masques = cacher.Count, murs = murs.Count, surServeur = loin || r.Ressources != "", nouveau, programmes, envoi, modeles = importes.Count, paquets = paquets is not null, invisibles = prets is null ? importes.Count : 0, images = prets is null ? importes.Count(f => f.Image) : 0 };
     }
 
     /// <summary>Depose les modeles convertis dans la ressource. Rend la liste des fichiers s'ils ont change depuis le dernier envoi, nul sinon.</summary>
     private static List<string>? Paquets(string cible, string nom, bool enFaut, (string Dossier, List<string> Paquets)? prets)
     {
-        var (dossier, note) = (Path.Combine(cible, "paks"), Path.Combine(cible, "modeles.json")); List<string> avant = [];
-        try { if (File.Exists(note)) avant = [.. JsonNode.Parse(File.ReadAllText(note))!["paquets"]!.AsArray().Select(x => x!.GetValue<string>())]; } catch (Exception e) when (e is JsonException or InvalidOperationException or NullReferenceException) { /* on redepose */ }
-        if (enFaut && prets is null) return null; // envoye sans eux : ce que le serveur a deja reste
+        var (dossier, note) = (Path.Combine(cible, "paks"), Path.Combine(cible, "modeles.json")); List<string> avant = []; var bons = false;
+        try { if (File.Exists(note)) { var j = JsonNode.Parse(File.ReadAllText(note))!; avant = [.. j["paquets"]!.AsArray().Select(x => x!.GetValue<string>())]; bons = j["forme"]?.GetValue<int>() == Conversion.Forme; } } catch (Exception e) when (e is JsonException or InvalidOperationException or NullReferenceException) { /* on redepose */ }
+        if (enFaut && prets is null && (bons || avant.Count == 0)) return null; // envoye sans eux : ce que le serveur a deja reste, sauf s'il vient d'une version qui faisait planter le jeu
         var voulus = prets?.Paquets ?? []; if (voulus.Order().SequenceEqual(avant.Order())) return null;
         Directory.CreateDirectory(dossier);
         foreach (var p in voulus) File.Copy(Path.Combine(prets!.Value.Dossier, p), Path.Combine(dossier, p), true);
         foreach (var p in avant.Except(voulus).Where(p => p.StartsWith($"z_{nom}_", StringComparison.Ordinal))) try { File.Delete(Path.Combine(dossier, p)); } catch (IOException e) { Serilog.Log.Warning(e, "Ancien paquet"); } // le serveur le lit peut-etre encore
-        Ecrire(note, new JsonObject { ["paquets"] = new JsonArray([.. voulus.Select(v => (JsonNode) v)]), ["anciens"] = new JsonArray([.. avant.Except(voulus).Select(v => (JsonNode) v)]) }); return voulus;
+        Ecrire(note, new JsonObject { ["forme"] = Conversion.Forme, ["paquets"] = new JsonArray([.. voulus.Select(v => (JsonNode) v)]), ["anciens"] = new JsonArray([.. avant.Except(voulus).Select(v => (JsonNode) v)]) }); return voulus;
     }
 
     /// <summary>Reglages de jeu d'un objet : invite, portees, effet, son, animation, physique, monde virtuel.</summary>

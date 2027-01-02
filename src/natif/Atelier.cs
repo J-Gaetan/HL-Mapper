@@ -8,9 +8,10 @@ namespace HLExtracteur.Natif;
 public sealed class Morceau
 {
     public string Modele = "", Habits = "", G = "objets";
+    public string? Habits0; // ceux du jeu, notes quand on change une matiere de ce morceau
     public double[] T = []; public double[]? T0;
     public JsonObject? Brut;
-    public Morceau Copie() => new() { Modele = Modele, Habits = Habits, G = G, T = [.. T], T0 = T0 is null ? null : [.. T0], Brut = Brut };
+    public Morceau Copie() => new() { Modele = Modele, Habits = Habits, Habits0 = Habits0, G = G, T = [.. T], T0 = T0 is null ? null : [.. T0], Brut = Brut };
 }
 
 /// <summary>Un objet de la carte de l'utilisateur, tel qu'il est ecrit dans le projet : ajoute, deplace ou masque.</summary>
@@ -33,7 +34,7 @@ public sealed class Element
     public void Noter(string k, bool oui) => Poser(k, oui ? JsonValue.Create(true) : null);
     public bool Vivant => Vif is not null;
     /// <summary>Ce qui vaut pour toute une scene : collision, matiere, nom, reglages de jeu.</summary>
-    public void PrendreReglages(Element e) { (Collision, Habits, Couche, Nom) = (e.Collision, e.Habits, e.Couche, e.Nom); foreach (var k in new[] { "partiel", "porte", "verrou", "plus" }) Poser(k, e.Brut?[k]?.DeepClone()); }
+    public void PrendreReglages(Element e) { (Collision, Habits, Couche, Nom) = (e.Collision, e.Habits, e.Couche, e.Nom); if (Pieces is { } l && e.Pieces is { } m && l.Count == m.Count) for (var i = 0; i < l.Count; i++) (l[i].Habits, l[i].Habits0) = (m[i].Habits, m[i].Habits0); foreach (var k in new[] { "partiel", "porte", "verrou", "plus" }) Poser(k, e.Brut?[k]?.DeepClone()); }
     public bool Mobile => Modele != "" || Pieces is { Count: > 0 } || Vivant;
 
     public Element Copie() => new()
@@ -50,7 +51,7 @@ public sealed class Element
 
     public static bool Bouge(double[] a, double[]? b) { if (b is null) return true; for (var i = 0; i < 10; i++) if (Math.Abs(a[i] - b[i]) > (i < 3 ? .05 : 1e-5)) return true; return false; }
     /// <summary>Un objet du jeu revenu a son etat d'origine n'a plus sa place dans le projet.</summary>
-    public bool Change => Cle is null || Masque || Habits0 is not null && Habits != Habits0 || !Collision || Bouge(T, T0) || Pieces?.Any(p => p.T0 is not null && Bouge(p.T, p.T0)) == true || Brut?["partiel"] is not null || Brut?["verrou"] is not null;
+    public bool Change => Cle is null || Masque || Habits0 is not null && Habits != Habits0 || !Collision || Bouge(T, T0) || Pieces?.Any(p => p.T0 is not null && Bouge(p.T, p.T0) || p.Habits0 is not null && p.Habits != p.Habits0) == true || Brut?["partiel"] is not null || Brut?["verrou"] is not null;
 
     private static double[]? Dix(JsonNode? n) => n is JsonArray { Count: 10 } a ? [.. a.Select(v => v!.GetValue<double>())] : null;
     private static string S(JsonNode? n) => n?.GetValueKind() == System.Text.Json.JsonValueKind.String ? n.GetValue<string>() : "";
@@ -62,7 +63,7 @@ public sealed class Element
         {
             Id = id, Cle = S(o["cle"]) is { Length: > 0 } c ? c : null, Modele = S(o["modele"]), Habits = S(o["habits"]), Classe = S(o["classe"]), Nom = S(o["nom"]), N = S(o["n"]), G = S(o["g"]) is { Length: > 0 } g ? g : "objets",
             Couche = S(o["couche"]) is { Length: > 0 } k ? k : "Base", Habits0 = o["habits0"] is null ? null : S(o["habits0"]), T = t, T0 = Dix(o["t0"]), Masque = o["masque"]?.GetValue<bool>() == true, Collision = o["collision"]?.GetValue<bool>() != false,
-            Pieces = (o["pieces"] as JsonArray)?.OfType<JsonObject>().Where(p => Dix(p["t"]) is not null).Select(p => new Morceau { Modele = S(p["modele"]), Habits = S(p["habits"]), G = S(p["g"]) is { Length: > 0 } h ? h : "objets", T = Dix(p["t"])!, T0 = Dix(p["t0"]), Brut = p }).ToList(),
+            Pieces = (o["pieces"] as JsonArray)?.OfType<JsonObject>().Where(p => Dix(p["t"]) is not null).Select(p => new Morceau { Modele = S(p["modele"]), Habits = S(p["habits"]), Habits0 = p["habits0"] is null ? null : S(p["habits0"]), G = S(p["g"]) is { Length: > 0 } h ? h : "objets", T = Dix(p["t"])!, T0 = Dix(p["t0"]), Brut = p }).ToList(),
             Brut = o,
         };
     }
@@ -79,7 +80,7 @@ public sealed class Element
         {
             var x = (JsonObject?) p.Brut?.DeepClone() ?? [];
             (x["modele"], x["habits"], x["g"], x["t"]) = (p.Modele, p.Habits, p.G, A(p.T));
-            if (p.T0 is null) x.Remove("t0"); else x["t0"] = A(p.T0);
+            if (p.T0 is null) x.Remove("t0"); else x["t0"] = A(p.T0); if (p.Habits0 is null) x.Remove("habits0"); else x["habits0"] = p.Habits0;
             return (JsonNode) x;
         })]);
         return o;
@@ -251,7 +252,7 @@ public sealed partial class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, 
     /// <summary>Un modele importe a change de version, a disparu ou est revenu : ses exemplaires se posent de nouveau.</summary>
     public void Redessiner(HashSet<string> modeles)
     {
-        foreach (var (id, e) in _modifs.ToList()) if (!e.Masque && e.Morceaux().Any(m => modeles.Contains(m.Modele))) Synchroniser(id);
+        foreach (var (id, e) in _modifs.ToList()) if (!e.Masque && e.Morceaux().Any(m => modeles.Contains(m.Modele) || m.Habits.Contains(Perso.Racine, StringComparison.OrdinalIgnoreCase))) Synchroniser(id);
         if (Fantome is { } f && modeles.Contains(f.Modele)) Presenter(f.Modele); else Annoncer();
     }
 
@@ -260,7 +261,7 @@ public sealed partial class Atelier(Jeu jeu, Repertoire rep, Chargeur chargeur, 
         var l = new List<Place>();
         foreach (var (t, modele, habits, g) in e.Morceaux())
         {
-            var i = Chargeur.Instancier(t); var groupe = chargeur.Grouper(modele, habits, Chargeur.FamilleDe(g), e.Collision && !e.Vivant);
+            var i = Chargeur.Instancier(t); var groupe = chargeur.Grouper(modele, chargeur.Actualiser(habits), Chargeur.FamilleDe(g), e.Collision && !e.Vivant);
             i.Groupe = (uint) groupe.Numero; i.Lot = Lot(id);
             l.Add(new Place { Groupe = groupe, I = i, Ou = moteur.Ajouter([i]) });
         }

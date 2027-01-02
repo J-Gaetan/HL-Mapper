@@ -624,6 +624,9 @@ public sealed class Chargeur : IDisposable
     private readonly ConcurrentDictionary<string, string> _verses = new(StringComparer.OrdinalIgnoreCase);
     private string Verser(string chemin) => Perso.Est(chemin) ? _verses.GetOrAdd(chemin, _jeu.Perso.Verser) : chemin;
     public void OublierImportes() => _verses.Clear();
+    public string Actualiser(string habits) => _jeu.Perso.Actualiser(habits);
+    /// <summary>Combien de fois une matiere repete son image.</summary>
+    public float FoisDe(string matiere) { try { return matiere == "" || matiere[0] == '~' ? 1 : _matieres.Lire(matiere) is { Monde: 0 } m ? m.Echelle : 1; } catch (Exception e) { Serilog.Log.Debug(e, "Matiere illisible : {Chemin}", matiere); return 1; } }
 
     private static int Famille(string nature) => nature switch { "vivants" => 6, "vegetation" => 1, "roches" => 2, "eau" => 3, "aides" => Invisible, _ => 0 };
 

@@ -99,7 +99,7 @@ public sealed unsafe partial class Application
         if (principal != "") { if (Bout("Où ailleurs ?")) OuTrouver(principal); Info("Tous les endroits du monde où ce modèle est posé"); ImGui.SameLine(); if (Bout("Fichier")) OuvrirFichiers(principal); Info("Ouvrir dans l'explorateur"); ImGui.SameLine(); }
         if (Bout("Copier la position")) Copier(FormattableString.Invariant($"{e.T[0]:0.0}, {e.T[1]:0.0}, {e.T[2]:0.0}"));
         if (e.Vivant) return;
-        if (e.Modele != "") FicheMatieres(a, e);
+        if (e.Modele != "" || e.Pieces is { Count: > 0 }) FicheMatieres(a, e);
         void Fait(string t, string v) { if (v == "") return; Etiquette(t); PetitTexte(v, new Vector4(.78f, .81f, .83f, 1)); }
         Fait("Modèle", e.Modele != "" ? e.Modele : string.Join(", ", e.Pieces?.Select(p => Atelier.NomDe(p.Modele)).Take(12) ?? [])); Fait("Niveau (IMAP)", e.N == "" ? "" : Repertoire.NomCourt(e.N)); Fait("Type", e.Classe); Fait("Identifiant", e.Cle ?? "");
     }
@@ -162,29 +162,62 @@ public sealed unsafe partial class Application
 
     // ---------------------------------------------------------------- matieres
 
-    private string _matieresDe = ""; private List<(int I, string M)> _matieres = [];
+    private string _matieresDe = ""; private List<(int I, string M)> _matieres = []; private (string Id, int M) _partie = ("", -1);
     private static SortedDictionary<int, string> LireHabits(string h) { var d = new SortedDictionary<int, string>(); foreach (var x in h.Split('|', StringSplitOptions.RemoveEmptyEntries)) { var k = x.IndexOf('='); if (k > 0 && int.TryParse(x.AsSpan(0, k), out var n)) d[n] = x[(k + 1)..]; } return d; }
-    /// <summary>Matieres du modele choisi, emplacement par emplacement, avec de quoi en changer.</summary>
+    /// <summary>Matieres de l'objet choisi, emplacement par emplacement, avec de quoi en changer. Un objet compose se regle partie par partie ; celles qui se ressemblent vont ensemble.</summary>
     private void FicheMatieres(Atelier a, Element e)
     {
-        if (_matieresDe != e.Modele) { _matieresDe = e.Modele; _matieres = []; var m = e.Modele; Faire(() => _chargeur!.MatieresDe(m), l => { if (_matieresDe == m) _matieres = l; }, _ => { }); }
-        if (_matieres.Count == 0) return; Groupe("Matières"); var h = LireHabits(e.Habits); var d = LireHabits(e.Habits0 ?? "");
+        var parties = new List<(string Modele, string Habits, string Habits0, List<int> L)>(); void Ajouter(string m, string h, string h0, int n) { var k = parties.FindIndex(p => p.Modele == m && p.Habits == h); if (k < 0) parties.Add((m, h, h0, [n])); else parties[k].L.Add(n); }
+        if (e.Modele != "") Ajouter(e.Modele, e.Habits, e.Habits0 ?? "", -1); for (var n = 0; n < (e.Pieces?.Count ?? 0); n++) if (e.Pieces![n] is { G: not "aides" } p) Ajouter(p.Modele, p.Habits, p.Habits0 ?? p.Habits, n); if (parties.Count == 0) return;
+        var ici0 = Math.Max(0, _partie.Id == e.Id ? parties.FindIndex(p => p.L.Contains(_partie.M)) : 0); var (modele, habits, habits0, l) = parties[ici0];
+        if (_matieresDe != modele) { _matieresDe = modele; _matieres = []; Faire(() => _chargeur!.MatieresDe(modele), r => { if (_matieresDe == modele) _matieres = r; }, _ => { }); }
+        if (_matieres.Count == 0 && parties.Count == 1) return; Groupe("Matières"); var h = LireHabits(habits); var d = LireHabits(habits0);
+        if (parties.Count > 1)
+        {
+            string Dit(int k) => Joli(parties[k].Modele) + (parties[k].L.Count > 1 ? $" ({parties[k].L.Count})" : ""); ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##partie", Dit(ici0))) { for (var k = 0; k < parties.Count; k++) if (ImGui.Selectable($"{Dit(k)}##{k}", k == ici0)) _partie = (e.Id, parties[k].L[0]); ImGui.EndCombo(); } Info("Cet objet est fait de plusieurs parties. Choisis celle à changer.");
+        }
         foreach (var (i, origine) in _matieres)
         {
             ImGui.PushID(i); var m = h.GetValueOrDefault(i, origine); var p = ImGui.GetCursorScreenPos(); var cote = E(40); var t = m == "" || _vignettes is null ? 0 : _vignettes.DeMatiere(m, out _); ImGui.GetWindowDrawList().AddRectFilled(p, p + new Vector2(cote), 0xff35302a, E(5)); if (t != 0) ImGui.GetWindowDrawList().AddImage(t, p, p + new Vector2(cote)); ImGui.Dummy(new(cote)); ImGui.SameLine();
-            ImGui.BeginGroup(); PetitTexte(Regex.Replace(Atelier.NomDe(m == "" ? "aucune" : m), "^MI?_", "").Replace('_', ' '), new Vector4(.89f, .91f, .92f, 1)); if (ImGui.SmallButton("Changer")) ChoisirMatiere(e.Id, i); if (h.TryGetValue(i, out var ici) && ici != d.GetValueOrDefault(i, origine)) { ImGui.SameLine(); if (ImGui.SmallButton("Origine")) Rhabiller(a, e.Id, i, null); } ImGui.EndGroup(); ImGui.PopID();
+            void Mettre(string? x) { _partie = (e.Id, l[0]); Rhabiller(a, e.Id, l, i, x); }
+            ImGui.BeginGroup(); PetitTexte(NomMatiere(m), new Vector4(.89f, .91f, .92f, 1)); if (ImGui.SmallButton("Changer") | Voulu("Changer")) ChoisirMatiere(m, origine, Mettre); if (h.TryGetValue(i, out var ici) && ici != d.GetValueOrDefault(i, origine)) { ImGui.SameLine(); if (ImGui.SmallButton("Origine")) Mettre(null); }
+            // Une image a toi se regle sur l'objet qui la porte.
+            if (MonImage(m) is { Image: true }) { var fois = _fois is { } y && y.Id == e.Id && y.I == i ? y.V : _chargeur!.FoisDe(m); ImGui.SetNextItemWidth(E(90)); if (ImGui.DragFloat("##fois", ref fois, .02f, .05f, 100, "%.2f x")) _fois = (e.Id, i, fois); Info("Combien de fois l'image se répète sur l'objet. Glisse, ou double-clique pour écrire un nombre."); if (ImGui.IsItemDeactivatedAfterEdit()) { Mettre(Perso.Habiller(m, fois)); _fois = null; } ImGui.SameLine(); PetitTexte("répétée"); }
+            ImGui.EndGroup(); ImGui.PopID();
         }
     }
-    private static void Rhabiller(Atelier a, string id, int i, string? chemin) => a.Editer(id, e => { var h = LireHabits(e.Habits); var d = LireHabits(e.Habits0 ?? ""); if (chemin is not null) h[i] = chemin; else if (d.TryGetValue(i, out var o)) h[i] = o; else h.Remove(i); e.Habits = string.Join('|', h.Select(x => $"{x.Key}={x.Value}").Concat(e.Habits.Split('|').Where(x => x.StartsWith("*=", StringComparison.Ordinal)))); });
-    private void ChoisirMatiere(string id, int i)
+    /// <summary>morceaux : -1 pour l'objet lui-meme, sinon le rang de ses parties.</summary>
+    private static void Rhabiller(Atelier a, string id, List<int> morceaux, int i, string? chemin) => a.Editer(id, e =>
     {
+        foreach (var n in morceaux)
+        {
+            var p = n < 0 ? null : e.Pieces![n]; if (p is not null && e.Cle is not null) p.Habits0 ??= p.Habits; var (de, origine) = p is null ? (e.Habits, e.Habits0) : (p.Habits, p.Habits0);
+            var h = LireHabits(de); var d = LireHabits(origine ?? ""); if (chemin is not null) h[i] = chemin; else if (d.TryGetValue(i, out var o)) h[i] = o; else h.Remove(i);
+            var mis = string.Join('|', h.Select(x => $"{x.Key}={x.Value}").Concat(de.Split('|').Where(x => x.StartsWith("*=", StringComparison.Ordinal)))); if (p is null) e.Habits = mis; else p.Habits = mis;
+        }
+    });
+    private (string Id, int I, float V)? _fois;
+    private void ChoisirMatiere(string actuelle, string origine, Action<string> poser)
+    {
+        void Mettre(string m) => poser(Perso.Est(m) ? Perso.Habiller(m, _chargeur!.FoisDe(Perso.Est(actuelle) ? actuelle : origine)) : m); // ton image se repete comme celle qu'elle remplace
         var q = ""; var faite = "?"; var l = new List<string>(); var total = 0; var quand = 0.0;
         Fenetrer("Changer la matière", () =>
         {
-            ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##q", "Chercher une matière, ex. wood, stone, gold", ref q, 60);
+            if (Fort("Mettre mon image…")) ChoisirFichier("Choisir une image", "Images\0*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tga\0\0", "Chemin de l'image.", f => { Fermer(); ImporterFichier(f, "", Mettre); });
+            ImGui.SameLine(); ImGui.BeginDisabled(actuelle == ""); if (Bout("Enregistrer l'image actuelle")) EnregistrerImage(actuelle); ImGui.EndDisabled();
+            PetitTexte("Pour repeindre cet objet : enregistre son image, retouche-la, puis remets-la ici."); ImGui.Spacing();
+            ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##q", "Ou une matière du jeu, ex. wood, stone, gold", ref q, 60);
             if (q != faite && ImGui.GetTime() > quand) { faite = q; quand = ImGui.GetTime() + .25; var t = q; Faire(() => Trouver(t, "MI_", false), r => { if (faite == t) (l, total) = r; }); }
-            PetitTexte(Pluriel(total, "matière")); ImGui.BeginChild("##grille", new(0, E(420))); Grille("matieres", l.Count, k => Regex.Replace(Atelier.NomDe(l[k]), "^MI?_", "").Replace('_', ' '), k => (_vignettes!.DeMatiere(l[k], out var v), v), k => { Fermer(); Rhabiller(_atelier!, id, i, l[k]); }, aide: k => l[k]); ImGui.EndChild(); if (Bout("Annuler")) Fermer();
+            PetitTexte(Pluriel(total, "matière")); ImGui.BeginChild("##grille", new(0, E(420))); Grille("matieres", l.Count, k => NomMatiere(l[k]), k => (_vignettes!.DeMatiere(l[k], out var v), v), k => { Fermer(); Mettre(l[k]); }, aide: k => Perso.Est(l[k]) ? "Une image à toi" : l[k]); ImGui.EndChild(); if (Bout("Annuler")) Fermer();
         }, 620);
+    }
+
+    /// <summary>L'image d'une matiere, teinte comprise, rangee dans sortie\textures.</summary>
+    private void EnregistrerImage(string matiere)
+    {
+        var nom = Regex.Replace(NomMatiere(matiere), @"[^\w -]+", "_").Trim();
+        Faire(() => { var f = Path.Combine(Directory.CreateDirectory(Path.Combine(DossierSortie, "textures")).FullName, nom + ".png"); File.WriteAllBytes(f, _service.ImageDeMatiere(matiere)); return f; }, f => { Dire($"Enregistrée : {f}"); _messageFin += 4; MontrerDossier(Path.GetDirectoryName(f)!); });
     }
 
     // ---------------------------------------------------------------- elements vivants

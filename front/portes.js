@@ -11,7 +11,7 @@ const estBattant = (m) => PORTE.test(nomDe(m.modele)) && !FIXE.test(nomDe(m.mode
 /** x : morceaux, forme, bouge, placer, synchroniser, reposer, editer, actif. */
 export function creerPortes(x) {
   const duJeu = (e) => /^BP_/.test(e.classe ?? '') && PORTE.test(e.classe) && !!e.pieces?.length;
-  const aSaPlace = (e) => !!e.cle && !e.masque && e.collision && e.habits === e.habits0 && !x.bouge(e.t, e.t0) && !e.pieces?.some((p) => p.t0 && x.bouge(p.t, p.t0)) && !e.partiel;
+  const aSaPlace = (e) => !!e.cle && !e.masque && e.collision && e.habits === e.habits0 && !x.bouge(e.t, e.t0) && !e.pieces?.some((p) => (p.t0 && x.bouge(p.t, p.t0)) || (p.habits0 !== undefined && (p.habits || '') !== p.habits0)) && !e.partiel;
   const ressemble = (e) => duJeu(e) || [...x.morceaux(e)].some(estBattant);
   /** Comment s'ouvre une porte deplacee ou ajoutee. null si ce n'en est pas une. */
   const reglage = (e) => (e.vif || e.masque || aSaPlace(e) ? null : e.porte ? (e.porte.active ? { ...REGLAGE, ...e.porte } : null) : duJeu(e) ? REGLAGE : null);

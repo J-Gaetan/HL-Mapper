@@ -43,6 +43,13 @@ TES MODELES (.glb)
   minutes. Ensuite, tape ensure <nom> dans la console du serveur ; les joueurs deja connectes doivent se reconnecter.
   Sans Unreal, tu peux envoyer la carte sans ces modeles.
 
+TES IMAGES
+  Clique un objet, puis Matieres > Changer > "Mettre mon image" : PNG, JPG, WEBP, BMP ou TGA.
+  "Enregistrer l'image actuelle" te donne celle de l'objet, a retoucher puis a remettre.
+  "Repetee" regle combien de fois l'image se repete sur l'objet. Un objet compose se regle partie par partie.
+  Une image se pose aussi seule, comme une affiche : onglet Objets, "A moi".
+  En jeu, elles passent par Unreal Engine 4.27, comme tes modeles. Sans lui, l'objet garde sa matiere d'origine.
+
 DEPLACER, TOURNER, AGRANDIR
   Global : les fleches suivent le monde. Local : elles suivent l'objet. Le bouton, ou la touche L, passe de l'un a
   l'autre. Rouge = X, vert = Y, bleu = Z (la hauteur), comme dans le jeu. Pendant le geste, la distance s'affiche.

@@ -59,9 +59,8 @@ public sealed class Matieres(Jeu jeu)
     private readonly ConcurrentDictionary<string, Matiere> _matieres = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>"chemin#F0A8" : la matiere sur un objet peint d'une seule couleur, quatre chiffres pour rouge, vert, bleu et alpha.</summary>
-    public Matiere Lire(string chemin) => _matieres.GetOrAdd(chemin, c =>
+    public Matiere Lire(string chemin) => Perso.Est(chemin) ? jeu.Perso.Matiere(chemin.Split('#', '@')[0]) : _matieres.GetOrAdd(chemin, c => // les tiennes peuvent changer d'une minute a l'autre : jamais gardees
     {
-        if (Perso.Est(c)) return jeu.Perso.Matiere(c.Split('#', '@')[0]);
         if (c.IndexOf('#') is >= 0 and var diese) return Melanges.Peindre(Lire(c[..diese]), c[(diese + 1)..]);
         if (c.IndexOf('@') is >= 0 and var a) // une image parmi celles d'un materiau qui en range des dizaines : voir Section.Ranger
         {

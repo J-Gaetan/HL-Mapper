@@ -89,6 +89,7 @@ internal sealed class Appli
                 case "modeles": ControleModeles.Lancer(J, libres[0], libres.Count > 1 ? int.Parse(libres[1]) : 150); break; // mise au point
                 case "decrire": Controle.Decrire(J, libres[0], libres[1]); break; // mise au point
                 case "importer": { var f = string.Join(' ', libres); var (x, existe, _) = J.Perso.Importer(File.ReadAllBytes(f), Path.GetFileNameWithoutExtension(f), Path.GetFullPath(f), options.ContainsKey("remplacer") ? "remplacer" : ""); Console.WriteLine(existe ? "Il y a deja un modele de ce nom : ajoute --remplacer." : $"{x!.Chemin}, {x.Forme.Sommets} sommets, {x.Forme.Indices.Length / 3} triangles, {x.Forme.Sections.Count} matieres, {x.Glb.Images.Count} images"); foreach (var n in existe ? [] : Perso.Notes(x!)) Console.WriteLine("  " + n); break; }
+                case "paquet": Console.WriteLine(Paquet.Adapter(libres[0], System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(libres[1]))!.AsObject(), libres[2]) + " modele(s)"); break; // mise au point : met au format du jeu ce qu'Unreal a rendu
                 case "aide": Console.WriteLine(Aide); break;
                 default: throw new Probleme($"Commande inconnue : {mots[0]}. Tape : aide");
             }

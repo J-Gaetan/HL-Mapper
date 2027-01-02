@@ -18,7 +18,7 @@ public sealed partial class Atelier
     public sealed record ReglagePorte(bool Active = true, string Cote = "deux", double Angle = 90, double Retour = 0, string Gond = "auto", bool Son = true);
     public static readonly ReglagePorte Habituel = new();
     public static bool PorteDuJeu(Element e) => e.Classe.StartsWith("BP_") && Porte0.IsMatch(e.Classe) && e.Pieces is { Count: > 0 };
-    public static bool ASaPlace(Element e) => e.Cle is not null && !e.Masque && e.Collision && (e.Habits0 is null || e.Habits == e.Habits0) && !Bouge(e.T, e.T0 ?? e.T) && !(e.Pieces?.Any(p => p.T0 is not null && Bouge(p.T, p.T0)) ?? false) && !e.Partiel;
+    public static bool ASaPlace(Element e) => e.Cle is not null && !e.Masque && e.Collision && (e.Habits0 is null || e.Habits == e.Habits0) && !Bouge(e.T, e.T0 ?? e.T) && !(e.Pieces?.Any(p => p.T0 is not null && Bouge(p.T, p.T0) || p.Habits0 is not null && p.Habits != p.Habits0) ?? false) && !e.Partiel;
     public static bool RessembleAUnePorte(Element e) => PorteDuJeu(e) || e.Morceaux().Any(m => EstBattant(m.Modele));
     public static ReglagePorte LirePorte(JsonObject? p) => new(p.B("active", true), p.S("cote", "deux"), p.D("angle", 90), p.D("retour"), p.S("gond", "auto"), p.B("son", true));
     /// <summary>Comment s'ouvre une porte deplacee ou ajoutee. null si ce n'en est pas une.</summary>

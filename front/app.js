@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
-import { $, el, api, avis, essayer, lire, retenir, deballer, lireHabits, ecrireHabits, materiauxDe, matiereDuMorceau, nomDe, nombre, pluriel, O, versScene, versJeu, matrice, depuisMatrice, angles, quaternion } from './commun.js';
+import { $, el, api, avis, essayer, lire, retenir, deballer, lireHabits, ecrireHabits, materiauxDe, matiereDuMorceau, nomDe, foisDe, avecFois, nombre, pluriel, O, versScene, versJeu, matrice, depuisMatrice, angles, quaternion } from './commun.js';
 import * as M from './matieres.js';
 import { imagesDuSol, matiereSol, matieresSol, menageSol, preparerSol } from './sol.js';
 import { abandonner, annoncer, demander, enAttente, plusTard, quandActif } from './flux.js';
@@ -391,7 +391,7 @@ let projet = null, aGarder;
 
 const copie = (e) => (e ? { ...e, ...(e.vif ? { vif: structuredClone(e.vif) } : {}), ...(e.porte ? { porte: { ...e.porte } } : {}), ...(e.plus ? { plus: { ...e.plus } } : {}), ...(e.verrou ? { verrou: { ...e.verrou } } : {}), t: [...e.t], t0: e.t0 && [...e.t0], pieces: e.pieces?.map((p) => ({ ...p, t: [...p.t] })) } : null);
 const bouge = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > (i < 3 ? 0.05 : 1e-5));
-const change = (e) => !e.cle || e.masque || (e.habits0 !== undefined && e.habits !== e.habits0) || !e.collision || bouge(e.t, e.t0) || !!e.pieces?.some((p) => p.t0 && bouge(p.t, p.t0)) || !!e.partiel || !!e.verrou;
+const change = (e) => !e.cle || e.masque || (e.habits0 !== undefined && e.habits !== e.habits0) || !e.collision || bouge(e.t, e.t0) || !!e.pieces?.some((p) => (p.t0 && bouge(p.t, p.t0)) || (p.habits0 !== undefined && (p.habits || '') !== p.habits0)) || !!e.partiel || !!e.verrou;
 function fiche(id) {
   return modifs.get(id) ?? natif(id);
 }
@@ -801,7 +801,7 @@ function inspecteur() {
   prendreLarge();
   const principal = e.modele || e.pieces?.[0]?.modele;
   if (principal) D.append(rang(bouton('Où ailleurs ?', () => ouTrouver(principal), 'Tous les endroits du monde où ce modèle est posé'), bouton('Fichier', () => fichiers.ouvrir(principal), "Ouvrir dans l'explorateur"), bouton('Copier la position', () => copierTexte(e.t.slice(0, 3).map((v) => v.toFixed(1)).join(', ')))));
-  if (e.modele) matieresDe(D, e);
+  if (e.modele || e.pieces?.length) matieresDe(D, e);
   info('Modèle', e.modele || e.pieces?.map((p) => nomDe(p.modele)).join(', ')); info('Niveau (IMAP)', niveaux.get(e.n)?.nom); info('Type', e.classe); info('Identifiant', e.cle);
   valeurs();
 }
@@ -823,29 +823,45 @@ function enPlus(e) {
     nb('Monde virtuel', 'monde', 0, 65535, '0, celui de tous')));
   D.ontoggle = () => { plusOuvert = D.open; }; return D;
 }
-/** Matieres du modele choisi, emplacement par emplacement, avec de quoi en changer. */
+/** Matieres de l'objet choisi, emplacement par emplacement, avec de quoi en changer. Un objet compose se regle partie par partie ; celles qui se ressemblent vont ensemble. */
+let partie = { id: null, m: -1 };
 function matieresDe(D, e) {
-  const B = el('div', { className: 'bloc' }, el('span', { textContent: 'Matières' })); D.append(B);
-  forme(e.modele, 0).then((f) => {
-    const h = lireHabits(e.habits), vus = new Set();
-    for (const s of f.sections) {
-      if (vus.has(s.i) || s.i < 0) continue; vus.add(s.i);
-      const m = h.get(s.i) ?? s.m, c = el('canvas', { width: 144, height: 144 }), remplace = h.has(s.i) && h.get(s.i) !== s.m;
-      const l = el('div', { className: 'matiere' }, c, el('span', { textContent: nomDe(m || 'aucune').replace(/^MI?_/i, '').replace(/_/g, ' '), title: m }), el('button', { className: 'fin', textContent: 'Changer', onclick: () => choisirMatiere(e, s.i) }));
-      if (remplace && modifs.has(e.id)) l.append(el('button', { className: 'fin', textContent: 'Origine', onclick: () => habillerObjet(e.id, s.i, null) }));
-      B.append(l); if (m) visionneuse.vignetteMatiere(m, c, () => c.isConnected);
-    }
-  }).catch(() => B.remove());
+  const B = el('div', { className: 'bloc' }); D.append(B); const parties = new Map();
+  for (const m of morceauxDe(e)) if (m.g !== 'aides') { const k = `${m.modele}|${m.habits}`; if (parties.has(k)) parties.get(k).l.push(m.morceau); else parties.set(k, { modele: m.modele, habits: m.habits, l: [m.morceau] }); }
+  const tous = [...parties.values()]; if (!tous.length) { B.remove(); return; }
+  const titre = (p) => nomDe(p.modele).replace(/^(SM|SK)_/i, '').replace(/_/g, ' ') + (p.l.length > 1 ? ` (${p.l.length})` : '');
+  const remplir = () => {
+    const p = (partie.id === e.id && tous.find((x) => x.l.includes(partie.m))) || tous[0]; B.replaceChildren(el('span', { textContent: 'Matières' }));
+    if (tous.length > 1) { const S = el('select', { ariaLabel: 'Partie de l’objet' }, ...tous.map((x, k) => el('option', { value: k, textContent: titre(x) }))); S.value = tous.indexOf(p); S.onchange = () => { partie = { id: e.id, m: tous[S.value].l[0] }; remplir(); }; B.append(S); }
+    forme(p.modele, 0).then((f) => {
+      const h = lireHabits(p.habits), vus = new Set(); if (!B.isConnected) return;
+      for (const s of f.sections) {
+        if (vus.has(s.i) || s.i < 0) continue; vus.add(s.i);
+        const m = h.get(s.i) ?? s.m, c = el('canvas', { width: 144, height: 144 }), remplace = h.has(s.i) && h.get(s.i) !== s.m, mettre = (x) => { partie = { id: e.id, m: p.l[0] }; habillerObjet(e.id, p.l, s.i, x); };
+        const l = el('div', { className: 'matiere' }, c, el('span', { textContent: nomDe(m || 'aucune').replace(/^MI?_/i, '').replace(/_/g, ' '), title: m }), el('button', { className: 'fin', textContent: 'Changer', onclick: () => choisirMatiere(s, m, mettre) }));
+        if (remplace && modifs.has(e.id)) l.append(el('button', { className: 'fin', textContent: 'Origine', onclick: () => mettre(null) }));
+        // Une image a toi se regle sur l'objet qui la porte.
+        if (importes.estImage(m)) { const n = el('input', { type: 'number', min: 0.05, max: 100, step: 0.05, value: foisDe(m), ariaLabel: 'Répétitions de l’image' }); n.onchange = () => { if (n.valueAsNumber > 0) mettre(avecFois(m, n.valueAsNumber)); }; l.append(el('label', { className: 'fois', title: "Combien de fois l'image se répète sur l'objet" }, 'Répétée', n, 'fois')); }
+        B.append(l); if (m) visionneuse.vignetteMatiere(m, c, () => c.isConnected);
+      }
+      if (!vus.size && tous.length === 1) B.remove();
+    }).catch(() => { if (tous.length === 1) B.remove(); });
+  };
+  remplir();
 }
-function habillerObjet(id, i, chemin) {
-  editer((f) => { const h = lireHabits(f.habits), d = lireHabits(f.habits0 ?? ''); if (chemin) h.set(i, chemin); else if (d.has(i)) h.set(i, d.get(i)); else h.delete(i); f.habits = ecrireHabits(h); });
+/** morceaux : -1 pour l'objet lui-meme, sinon le rang de ses parties. */
+function habillerObjet(id, morceaux, i, chemin) {
+  editer((f) => { for (const m of morceaux) { const o = m < 0 ? f : f.pieces[m]; if (m >= 0 && f.cle) o.habits0 ??= o.habits || ''; const h = lireHabits(o.habits), d = lireHabits(o.habits0 ?? ''); if (chemin) h.set(i, chemin); else if (d.has(i)) h.set(i, d.get(i)); else h.delete(i); o.habits = ecrireHabits(h); } });
 }
-function choisirMatiere(e, i) {
-  const q = el('input', { placeholder: 'Chercher une matière, ex. wood, stone, gold', ariaLabel: 'Chercher une matière' }), L = el('div', { className: 'liste cases haute' }), n = el('p', { className: 'petit' }); let jeton = 0;
-  const lire2 = essayer(async () => { const j = ++jeton, r = await api('recherche?genre=matieres&q=' + encodeURIComponent(q.value)); if (j !== jeton) return; n.textContent = pluriel(r.total, "matière"); grille(L, r.modeles, (c) => { $('d').close(); habillerObjet(e.id, i, c); }, visionneuse.vignetteMatiere); });
+function choisirMatiere(s, actuelle, poserLa) {
+  const mettre = essayer(async (c) => { const de = estAMoi(actuelle) ? actuelle : s.m; if (estAMoi(c) && de) await M.assurer([de.split('#')[0]]); const d = de && M.decrite(de); poserLa(estAMoi(c) ? avecFois(c, d?.monde ? 1 : d?.echelle ?? 1) : c); }); // ton image se repete comme celle qu'elle remplace
+  const garderImage = essayer(async () => { const r = await api('matiere-image?c=' + encodeURIComponent(actuelle), null, true), a = el('a', { href: URL.createObjectURL(new Blob([r.octets], { type: 'image/png' })), download: nomDe(actuelle).replace(/^MI?_/i, '').replace(/[^\p{L}\p{N}_ -]+/gu, '_') + '.png' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); });
+  const q = el('input', { placeholder: 'Ou une matière du jeu, ex. wood, stone, gold', ariaLabel: 'Chercher une matière' }), L = el('div', { className: 'liste cases haute' }), n = el('p', { className: 'petit' }); let jeton = 0;
+  const lire2 = essayer(async () => { const j = ++jeton, r = await api('recherche?genre=matieres&q=' + encodeURIComponent(q.value)); if (j !== jeton) return; n.textContent = pluriel(r.total, "matière"); grille(L, r.modeles, (c) => { $('d').close(); mettre(c); }, visionneuse.vignetteMatiere); });
   let p; q.oninput = () => { clearTimeout(p); p = setTimeout(lire2, 250); };
   q.onkeydown = (ev) => { if (ev.key === 'Enter') ev.preventDefault(); };
-  fenetre(el('h2', { textContent: 'Changer la matière' }), q, n, L, fermer('Annuler')); q.focus(); lire2();
+  fenetre(el('h2', { textContent: 'Changer la matière' }), el('div', { className: 'rang' }, el('button', { type: 'button', className: 'fort', textContent: 'Mettre mon image…', onclick: () => importes.image((c) => { $('d').close(); mettre(c); }) }), el('button', { type: 'button', textContent: "Enregistrer l'image actuelle", disabled: !actuelle, onclick: garderImage })),
+    el('p', { className: 'petit', textContent: 'Pour repeindre cet objet : enregistre son image, retouche-la, puis remets-la ici.' }), q, n, L, fermer('Annuler')); q.focus(); importes.lister().catch(() => {}).then(lire2);
 }
 const copierTexte = (t) => navigator.clipboard.writeText(t).then(() => avis(`Copié : ${t}`), () => avis('Copie impossible.', true));
 function inspecterRepere(D) {
@@ -1297,7 +1313,7 @@ async function versArcane(nom, discret, sansModeles) {
   else if (discret && r.surServeur && !r.programmes && !r.paquets && !r.invisibles) { suivre(nom, r.envoi, null, r.murs); return; }
   const suivi = el('p', { className: 'petit', role: 'status' });
   fenetre(el('h2', { textContent: r.surServeur ? 'Carte envoyée' : 'Carte exportée' }), el('p', { style: 'margin:0', textContent: [r.places && `${pluriel(r.places, 'objet')} placé${r.places > 1 ? 's' : ''}`, r.vivants && `${pluriel(r.vivants, 'élément')} vivant${r.vivants > 1 ? 's' : ''}`, r.masques && `${pluriel(r.masques, 'objet')} du jeu masqué${r.masques > 1 ? 's' : ''}${r.murs ? `, dont ${pluriel(r.murs, 'mur')} invisible${r.murs > 1 ? 's' : ''}` : ''}`, s.scenes.length && pluriel(s.scenes.length, 'scène'), (battantes.length + verrous.length) && pluriel(battantes.length + verrous.length, 'porte')].filter(Boolean).join(', ') + '.' }), s.scenes.length ? el('p', { className: 'petit', textContent: `En jeu : ${s.scenes.map((k) => `/${nom} scene ${k.nom}`).join(', ')}` }) : '', el('p', { className: 'petit', textContent: r.dossier }),
-    el('p', { style: 'margin:0', textContent: !r.surServeur ? "Copie ce dossier dans resources sur ton serveur, ou indique son emplacement dans Réglages pour que ce soit automatique." : r.nouveau ? `Première fois : tape refresh puis ensure ${nom} dans la console du serveur, ou relance-le. Ensuite, « Envoyer » suffira.` : r.programmes ? `L'Atelier a évolué : tape une fois ensure ${nom} dans la console du serveur. Ensuite, « Envoyer » suffira.` : r.paquets ? `Tes modèles sont déposés. Tape ensure ${nom} dans la console du serveur, puis reconnecte-toi : un joueur déjà connecté ne les voit qu'à sa prochaine connexion.` : 'Le serveur la recharge tout seul, sans déconnecter personne.' }), r.nouveau && r.paquets ? el('p', { style: 'margin:0', textContent: 'Tes modèles importés arrivent chez chaque joueur à sa connexion : ceux qui sont déjà là doivent se reconnecter.' }) : '', r.invisibles ? el('p', { className: 'petit', textContent: `${pluriel(r.invisibles, 'modèle')} importé${r.invisibles > 1 ? 's' : ''} pas encore converti${r.invisibles > 1 ? 's' : ''} : invisible${r.invisibles > 1 ? 's' : ''} en jeu pour le moment.` }) : '', suivi,
+    el('p', { style: 'margin:0', textContent: !r.surServeur ? "Copie ce dossier dans resources sur ton serveur, ou indique son emplacement dans Réglages pour que ce soit automatique." : r.nouveau ? `Première fois : tape refresh puis ensure ${nom} dans la console du serveur, ou relance-le. Ensuite, « Envoyer » suffira.` : r.programmes ? `L'Atelier a évolué : tape une fois ensure ${nom} dans la console du serveur. Ensuite, « Envoyer » suffira.` : r.paquets ? `Tes modèles sont déposés. Tape ensure ${nom} dans la console du serveur, puis reconnecte-toi : un joueur déjà connecté ne les voit qu'à sa prochaine connexion.` : 'Le serveur la recharge tout seul, sans déconnecter personne.' }), r.nouveau && r.paquets ? el('p', { style: 'margin:0', textContent: 'Tes modèles importés arrivent chez chaque joueur à sa connexion : ceux qui sont déjà là doivent se reconnecter.' }) : '', r.invisibles > r.images ? el('p', { className: 'petit', textContent: ((n) => `${pluriel(n, 'modèle')} importé${n > 1 ? 's' : ''} pas encore converti${n > 1 ? 's' : ''} : invisible${n > 1 ? 's' : ''} en jeu pour le moment.`)(r.invisibles - r.images) }) : '', r.images ? el('p', { className: 'petit', textContent: `${pluriel(r.images, 'image')} à toi pas encore convertie${r.images > 1 ? 's' : ''} : en jeu, les objets gardent leur matière d'origine.` }) : '', suivi,
     rangee(r.distant ? '' : el('button', { type: 'button', textContent: 'Ouvrir le dossier', onclick: essayer(() => api('montrer', { dossier: r.dossier })) }), fermer()));
   if (r.surServeur && !etat.relais) suivre(nom, r.envoi, suivi, r.murs);
 }
@@ -1348,7 +1364,7 @@ const menuAjouter = () => [{ t: 'Objet du jeu…', f: () => onglet('objets', () 
   { t: 'Lumière…', f: () => vivant('lumiere') }, { t: 'Son…', f: () => vivant('son') }, null, { t: 'Texte flottant', f: () => viv.creer('autre', { id: 'texte', nom: 'Texte flottant' }) }, { t: 'Zone', f: () => viv.creer('autre', { id: 'zone-boite', nom: 'Zone carrée' }) }, { t: 'Mur invisible', f: () => viv.creer('autre', { id: 'mur', nom: 'Mur invisible' }) }, { t: 'Point nommé', f: () => viv.creer('autre', { id: 'point', nom: 'Point nommé' }) }];
 creerMenus({
   fichier: () => [{ t: 'Nouvelle carte', f: () => recommencer() }, { t: 'Ouvrir…', k: 'Ctrl+O', f: () => $('projet').click() }, { t: 'Enregistrer', k: 'Ctrl+S', f: enregistrer }, { t: 'Versions précédentes…', f: () => versions(), off: !projet }, null,
-    { t: 'Envoyer au serveur', f: () => envoyer() }, { t: 'Exporter…', f: () => exporter() }, null, { t: 'Importer un modèle (.glb)…', f: () => importes.ouvrir() }, { t: 'Reprendre de Blender…', f: () => $('reprendre').click() }, null, { t: 'Fichiers du jeu…', f: () => fichiers.ouvrir() }, { t: 'Réglages…', f: () => $('reglages').click() }],
+    { t: 'Envoyer au serveur', f: () => envoyer() }, { t: 'Exporter…', f: () => exporter() }, null, { t: 'Importer un modèle ou une image…', f: () => importes.ouvrir() }, { t: 'Reprendre de Blender…', f: () => $('reprendre').click() }, null, { t: 'Fichiers du jeu…', f: () => fichiers.ouvrir() }, { t: 'Réglages…', f: () => $('reglages').click() }],
   edition: () => { const rien = !choix.length, fixe = rien || !choix.every(mobile); return [{ t: 'Annuler', k: 'Ctrl+Z', f: annuler, off: !passe.length }, { t: 'Rétablir', k: 'Ctrl+Y', f: refaire, off: !futur.length }, null, { t: 'Couper', k: 'Ctrl+X', f: () => { copier(); supprimer(); }, off: fixe }, { t: 'Copier', k: 'Ctrl+C', f: copier, off: fixe }, { t: 'Coller', k: 'Ctrl+V', f: coller, off: !presse.length }, { t: 'Dupliquer', k: 'Ctrl+D', f: dupliquer, off: fixe }, { t: 'Masquer ou supprimer', k: 'Suppr', f: supprimer, off: rien }, null,
     { t: 'Poser au sol', k: 'G', f: poserAuSol, off: fixe }, { t: 'Remplacer par…', f: debuterRemplacement, off: fixe || choix.some((id) => modifs.get(id)?.vif) }, { t: 'Enregistrer comme kit…', f: () => kits.enregistrer(choix), off: fixe }, null,
     { t: 'Poignées en global', f: () => regler('world'), on: axes === 'world' }, { t: 'Poignées en local', f: () => regler('local'), on: axes === 'local' }, { t: 'Aimant', k: 'M', f: () => aimanter(), on: $('aimant').classList.contains('actif') }, null, { t: 'Ne rien sélectionner', k: 'Échap', f: () => choisir([]), off: rien }]; },

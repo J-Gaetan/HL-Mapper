@@ -55,9 +55,12 @@ public sealed class Conversion(Reglages r, Func<Jeu> jeu)
 
     private static string Court(string nom) => Regex.Replace(nom, "[^A-Za-z0-9_]+", "_").Trim('_');
     public static string Contenu(string carte) => $"/Game/Mods/HLMap_{Court(carte)}";
-    /// <summary>Le nom en jeu change avec le contenu du fichier : un joueur ne garde jamais l'ancienne version sous le meme nom.</summary>
-    public static string NomEnJeu(Perso.Fiche f) => $"{f.Nom}_{f.Version}";
+    /// <summary>Le nom en jeu change avec le contenu du fichier, et avec la facon de convertir : un joueur ne garde jamais l'ancienne version sous le meme nom.</summary>
+    public static string NomEnJeu(Perso.Fiche f) => f.Nom + "_" + f.Version + (char) ('a' + Forme - 1) + (f.Fois == 1 ? "" : "x" + (int) MathF.Round(f.Fois * 100));
     public static string CheminEnJeu(string carte, Perso.Fiche f) => $"{Contenu(carte)}/{NomEnJeu(f)}.{NomEnJeu(f)}";
+    private static string NomMatiere(Perso.Fiche f, int rang) => $"M_{Regex.Replace(NomEnJeu(f), "^SM_", "")}_{rang}";
+    /// <summary>La matiere d'un modele importe, pour en habiller un autre objet.</summary>
+    public static string MatiereEnJeu(string carte, Perso.Fiche f, string matiere) { var n = NomMatiere(f, Perso.Rang(f, matiere)); return $"{Contenu(carte)}/{n}.{n}"; }
 
     /// <summary>Unreal refuse les espaces et les accents dans ses chemins.</summary>
     private string Atelier
@@ -68,6 +71,8 @@ public sealed class Conversion(Reglages r, Func<Jeu> jeu)
             return Path.Combine(Path.GetPathRoot(Path.GetFullPath(r.Sortie)) ?? "C:\\", "HLMapBuild");
         }
     }
+    /// <summary>Change quand la facon de convertir change : ce qui a ete fait avant est alors refait.</summary>
+    public const int Forme = 2;
     private string Pret(string carte) => Path.Combine(r.Sortie, "modeles-convertis", carte);
 
     /// <summary>Les paquets deja faits pour cette carte, s'ils contiennent tous ces modeles. Nul sinon.</summary>
@@ -77,6 +82,7 @@ public sealed class Conversion(Reglages r, Func<Jeu> jeu)
         try
         {
             var j = JsonNode.Parse(File.ReadAllText(f))!; var faits = j["modeles"]!.AsArray().Select(x => x!.GetValue<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase); var paquets = j["paquets"]!.AsArray().Select(x => x!.GetValue<string>()).ToList();
+            if (j["forme"]?.GetValue<int>() != Forme) return null; // fait par une version d'avant, que le jeu ne sait pas lire
             return modeles.All(m => faits.Contains(NomEnJeu(m))) && paquets.Count > 0 && paquets.All(p => File.Exists(Path.Combine(d, p))) ? (d, paquets) : null;
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or NullReferenceException or IOException) { return null; }
@@ -104,26 +110,24 @@ public sealed class Conversion(Reglages r, Func<Jeu> jeu)
         var lieu = Path.Combine(Atelier, carte); var projet = Path.Combine(lieu, "Phoenix"); var sorti = Path.Combine(lieu, "Sorti"); var contenu = Contenu(carte); var journal = Path.Combine(lieu, "conversion.log");
         foreach (var d in new[] { Path.Combine(lieu, "modeles"), Path.Combine(projet, "Content"), sorti, Path.Combine(projet, "Saved", "Cooked"), Path.Combine(projet, "Saved", "StagedBuilds") }) if (Directory.Exists(d)) Directory.Delete(d, true);
         Directory.CreateDirectory(lieu);
-        var code = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(string.Join('|', modeles.Select(NomEnJeu).Order(StringComparer.Ordinal))))).ToLowerInvariant()[..6]; var numero = Numero(carte + code);
+        var code = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(string.Join('|', modeles.Select(NomEnJeu).Order(StringComparer.Ordinal)) + "|" + Forme))).ToLowerInvariant()[..6]; var numero = Numero(carte + code);
         var (travail, resultat) = Preparer(Path.Combine(lieu, "modeles"), contenu, numero, modeles); Projet(projet, contenu);
 
         _texte = "1 sur 3 : Unreal lit tes modèles…"; File.WriteAllText(journal, "");
         Executer(journal, "IMPORT", Editeur(unreal), [Path.Combine(projet, "PhoenixImport.uproject"), "-run=pythonscript", $"-script={Path.Combine(projet, "Content", "Python", "importer.py").Replace('\\', '/')}", "-unattended", "-nosplash", "-nullrhi", "-stdout"], lieu, travail);
         if (!File.Exists(resultat)) throw new Probleme($"Unreal n'a pas lu les modèles. Le détail est dans {journal}");
         var dit = JsonNode.Parse(File.ReadAllText(resultat))!; if (dit["erreur"]?.GetValue<string>() is { Length: > 0 } mal) { Serilog.Log.Error("Unreal : {Erreur}", mal); throw new Probleme($"Unreal refuse un modèle : {mal.Trim().Split('\n')[^1]}. Le détail est dans {journal}"); }
-        foreach (var n in dit["notes"]?.AsArray() ?? []) Serilog.Log.Warning("Materiaux simples pour {Note}", n!.GetValue<string>());
 
         _texte = "2 sur 3 : Unreal prépare les fichiers du jeu. C'est long la première fois…";
         var fin = Executer(journal, "COOK", Fabrique(unreal), ["BuildCookRun", $"-project={Path.Combine(projet, "Phoenix.uproject")}", "-noP4", "-utf8output", "-platform=Win64", "-clientconfig=Shipping", "-installed", "-nocompile", "-nocompileeditor", "-cook", "-stage", "-pak", "-iostore", "-manifests", $"-stagingdirectory={sorti}"], lieu, travail);
         if (fin != 0) throw new Probleme($"Unreal n'a pas pu préparer les fichiers (code {fin}). Le détail est dans {journal}");
 
-        _texte = "3 sur 3 : rangement…"; var forme = new Regex($@"pakchunk{numero}(_s\d+)?-WindowsNoEditor\.(pak|ucas|utoc)$", RegexOptions.IgnoreCase);
-        var trouves = Directory.Exists(sorti) ? Directory.EnumerateFiles(sorti, "*", SearchOption.AllDirectories).Select(f => (F: f, M: forme.Match(Path.GetFileName(f)))).Where(x => x.M.Success).ToList() : [];
-        var manque = new[] { "pak", "ucas", "utoc" }.Except(trouves.Select(x => x.M.Groups[2].Value.ToLowerInvariant())).ToList(); if (manque.Count > 0) throw new Probleme($"Unreal n'a pas rendu tous les fichiers (il manque : {string.Join(", ", manque)}). Le détail est dans {journal}");
-        if (trouves.Any(x => new FileInfo(x.F).Length > TropGros) || trouves.Sum(x => new FileInfo(x.F).Length) >= TropLourd) throw new Probleme("Tes modèles sont trop lourds pour Arcane MP : 512 Mo par fichier, 2 Go en tout. Répartis-les sur plusieurs cartes, ou réduis leurs images.");
-        var prets = Pret(carte); if (Directory.Exists(prets)) Directory.Delete(prets, true); Directory.CreateDirectory(prets); var noms = new JsonArray();
-        foreach (var (f, m) in trouves) { var nom = $"z_{carte}_{code}{m.Groups[1].Value}_P.{m.Groups[2].Value.ToLowerInvariant()}"; File.Copy(f, Path.Combine(prets, nom), true); noms.Add((JsonNode) nom); }
-        Projets.Ecrire(Path.Combine(prets, "modeles.json"), new JsonObject { ["modeles"] = new JsonArray([.. modeles.Select(m => (JsonNode) NomEnJeu(m))]), ["paquets"] = noms });
+        _texte = "3 sur 3 : mise au format du jeu…"; var trouve = Directory.Exists(sorti) ? Directory.EnumerateFiles(sorti, $"pakchunk{numero}-WindowsNoEditor.utoc", SearchOption.AllDirectories).FirstOrDefault() : null; var nu = trouve?[..^5] ?? "";
+        var manque = trouve is null ? ["pak", "ucas", "utoc"] : new[] { "pak", "ucas" }.Where(e => !File.Exists($"{nu}.{e}")).ToList(); if (manque.Count > 0) throw new Probleme($"Unreal n'a pas rendu tous les fichiers (il manque : {string.Join(", ", manque)}). Le détail est dans {journal}");
+        var prets = Pret(carte); if (Directory.Exists(prets)) Directory.Delete(prets, true); Directory.CreateDirectory(prets); var nom = $"z_{carte}_{code}_P"; var vers = Path.Combine(prets, nom);
+        File.Copy(nu + ".pak", vers + ".pak", true); Paquet.Adapter(nu, JsonNode.Parse(File.ReadAllText(travail))!.AsObject(), vers); var noms = new[] { ".pak", ".ucas", ".utoc" }.Select(e => nom + e).ToList();
+        if (noms.Any(n => new FileInfo(Path.Combine(prets, n)).Length > TropGros) || noms.Sum(n => new FileInfo(Path.Combine(prets, n)).Length) >= TropLourd) throw new Probleme("Tes modèles sont trop lourds pour Arcane MP : 512 Mo par fichier, 2 Go en tout. Répartis-les sur plusieurs cartes, ou réduis leurs images.");
+        Projets.Ecrire(Path.Combine(prets, "modeles.json"), new JsonObject { ["forme"] = Forme, ["modeles"] = new JsonArray([.. modeles.Select(m => (JsonNode) NomEnJeu(m))]), ["paquets"] = new JsonArray([.. noms.Select(n => (JsonNode) n)]) });
     }
 
     /// <summary>Un numero de paquet propre a chaque version, pour que deux cartes ne se melangent pas.</summary>
@@ -132,29 +136,30 @@ public sealed class Conversion(Reglages r, Func<Jeu> jeu)
     /// <summary>Ecrit les FBX, les images et la liste du travail. Rend le chemin de la liste et celui ou Unreal repondra.</summary>
     public (string Travail, string Resultat) Preparer(string dossier, string contenu, int numero, List<Perso.Fiche> modeles)
     {
-        Directory.CreateDirectory(dossier); var images = new Textures(new Matieres(jeu())); var l = new JsonArray(); string Ligne(string c) => c.Replace('\\', '/');
+        Directory.CreateDirectory(dossier); var textures_ = new Textures(new Matieres(jeu())); var l = new JsonArray(); string Ligne(string c) => c.Replace('\\', '/');
         foreach (var f in modeles)
         {
             var (textures, matieres, faites, secours) = (new JsonArray(), new JsonArray(), new Dictionary<string, string>(), new List<(string, float[], string)>()); var base_ = NomEnJeu(f); var racine = Regex.Replace(base_, "^SM_", "");
-            string Poser(string genre, int i, bool alpha)
+            string Poser(byte[] image, char genre, int k)
             {
-                if (i < 0) return ""; var cle = genre + i + (alpha ? "a" : ""); if (faites.TryGetValue(cle, out var deja)) return deja;
-                var nom = $"T_{racine}_{cle}"; var fichier = Path.Combine(dossier, nom + ".png"); var (octets, l1, h1) = images.PourUnreal(f.Sous(genre + i), alpha); File.WriteAllBytes(fichier, octets);
-                textures.Add(new JsonObject { ["name"] = nom, ["file"] = Ligne(fichier), ["kind"] = genre switch { "N" => "relief", "S" => "surface", _ => "couleur" } }); return faites[cle] = nom;
+                var cle = genre + Convert.ToHexString(SHA1.HashData(image)); if (faites.TryGetValue(cle, out var deja)) return deja; // la meme image sert souvent a plusieurs materiaux
+                var nom = $"T_{racine}_{k}{genre}"; var fichier = Path.Combine(dossier, nom + ".png"); File.WriteAllBytes(fichier, image);
+                textures.Add(new JsonObject { ["name"] = nom, ["file"] = Ligne(fichier), ["kind"] = genre switch { 'N' => "relief", 'S' => "surface", _ => "couleur" } }); return faites[cle] = nom;
             }
             foreach (var (s, k) in f.Forme.Sections.Select((s, k) => (s, k)))
             {
                 var n = int.Parse(Regex.Match(s.Matiere, @"/M(\d+)\.").Groups[1].Value); var m = n > 0 ? f.Glb.Matieres[n - 1] : new MatiereGlb("", [.6f, .6f, .6f, 1], -1, -1, -1, -1, [0, 0, 0], 0, .8f, "opaque", .5f, false);
-                _texte = $"Préparation de {f.Titre}…"; var couleur = Poser("T", m.Couleur, m.Fond != "opaque");
+                _texte = $"Préparation de {f.Titre}…"; var images = textures_.PourJeu(f, m).ToDictionary(x => x.Key, x => Poser(x.Value, x.Key, k)); string De(char g) => images.GetValueOrDefault(g, ""); string En(char g, string sinon) => De(g) is { Length: > 0 } t ? $"{contenu}/{t}" : sinon;
+                // Ce que le jeu lira : voir Paquet. Ce qu'Unreal fabrique ici n'est qu'un materiau d'attente, qui emploie les memes images.
+                var (parent, surface) = Paquet.Parent(m.Fond, m.DeuxFaces); var (voulues, nombres) = (new JsonObject { ["Diffuse Map"] = En('C', ""), ["Normal Map"] = En('N', Paquet.Plat) }, new JsonObject()); if (surface != "") { voulues[surface] = En('S', ""); voulues["Emissive Map"] = En('E', Paquet.Noir); nombres["Emissive Brightness"] = De('E') == "" ? 0 : m.Eclat.Max(); nombres["UV scale"] = f.Fois; }
                 matieres.Add(new JsonObject
                 {
-                    ["slot"] = $"M{k}", ["name"] = $"M_{racine}_{k}", ["tint"] = new JsonArray([.. m.Teinte.Select(v => (JsonNode) v)]), ["base"] = couleur, ["normal"] = Poser("N", m.Normale, false), ["surface"] = Poser("S", m.Surface, false), ["light"] = Poser("T", m.Lueur, false),
-                    ["glow"] = new JsonArray([.. m.Eclat.Select(v => (JsonNode) v)]), ["metallic"] = m.Metal, ["roughness"] = m.Rugosite, ["blend"] = m.Fond, ["clip"] = m.Seuil, ["two_sided"] = m.DeuxFaces,
+                    ["slot"] = $"M{k}", ["name"] = NomMatiere(f, k), ["base"] = De('C'), ["normal"] = De('N'), ["surface"] = De('S'), ["light"] = De('E'), ["game"] = new JsonObject { ["parent"] = parent, ["images"] = voulues, ["nombres"] = nombres },
                 });
-                secours.Add(($"M{k}", m.Teinte, couleur == "" ? "" : Ligne(Path.Combine(dossier, couleur + ".png"))));
+                secours.Add(($"M{k}", m.Teinte, Ligne(Path.Combine(dossier, De('C') + ".png"))));
             }
-            var fbx = Path.Combine(dossier, base_ + ".fbx"); Fbx.Ecrire(fbx, base_, f.Forme, secours);
-            l.Add(new JsonObject { ["name"] = base_, ["fbx"] = Ligne(fbx), ["textures"] = textures, ["materials"] = matieres });
+            var fbx = Path.Combine(dossier, base_ + ".fbx"); Fbx.Ecrire(fbx, base_, f.Forme, secours); var chocs = Path.Combine(dossier, base_ + ".chocs"); File.WriteAllBytes(chocs, Chocs.Ecrire(f.Forme));
+            l.Add(new JsonObject { ["name"] = base_, ["fbx"] = Ligne(fbx), ["collision"] = Ligne(chocs), ["textures"] = textures, ["materials"] = matieres });
         }
         var (travail, resultat) = (Path.Combine(dossier, "travail.json"), Path.Combine(dossier, "resultat.json")); File.Delete(resultat);
         Projets.Ecrire(travail, new JsonObject { ["content_path"] = contenu, ["chunk"] = numero, ["result"] = Ligne(resultat), ["meshes"] = l });

@@ -7,7 +7,10 @@ export const lire = (k, d) => { try { return localStorage.getItem(k) ?? d; } cat
 export const retenir = (k, v) => { try { localStorage.setItem(k, v); } catch { /* stockage indisponible */ } };
 /** Noms d'origine des modeles importes, avec leurs accents. */
 export const titres = new Map();
-export const nomDe = (chemin) => titres.get(chemin) ?? chemin.split('.').pop();
+export const nomDe = (chemin) => titres.get(chemin) ?? (/^\/Perso\/\w+\//i.test(chemin) ? titres.get(chemin.replace(/^(\/Perso\/(\w+))\/.*$/i, '$1.$2')) ?? 'image retirée' : chemin.split('.').pop());
+/** Combien de fois une image a toi se repete sur un objet : /Perso/…/M1x250.M1x250 la montre deux fois et demie. */
+export const foisDe = (m) => +(/\/M\d+x(\d+)\./i.exec(m)?.[1] ?? 100) / 100;
+export const avecFois = (m, fois) => { const n = Math.round(Math.min(1000, Math.max(0.01, fois || 1)) * 100); return m.replace(/\/(M\d+)(?:x\d+)?\.\w+$/i, (_, k) => { const q = k + (n === 100 ? '' : `x${n}`); return `/${q}.${q}`; }); };
 /** Materiaux remplaces d'un objet : "0=/Game/...|*=#F0A8" donne 0 -> chemin, et * -> couleur dont l'objet a ete repeint. */
 export const lireHabits = (h) => new Map((h || '').split('|').filter(Boolean).map((x) => { const i = x.indexOf('='), k = x.slice(0, i); return [k === '*' ? k : +k, x.slice(i + 1)]; }));
 export const ecrireHabits = (h) => [...h].sort((a, b) => (a[0] === '*') - (b[0] === '*') || a[0] - b[0]).map(([k, v]) => `${k}=${v}`).join('|');
