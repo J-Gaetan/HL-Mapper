@@ -24,13 +24,17 @@ TON TRAVAIL EST GARDE TOUT SEUL
   Une version est gardee toutes les cinq minutes de travail. Tout est dans sortie\projets.
 
 L'ECRAN
-  En haut, les menus et les outils : chaque icone dit son nom quand la souris s'arrete dessus.
+  En haut, les outils de tous les jours ; tout le reste est dans les menus. Chaque icone dit son nom sous la souris.
+  En haut a droite, le voyant du serveur : il dit ce qu'il reste a faire pour que ta carte soit en jeu.
   A gauche : Objets (la bibliotheque), Monde (les lieux et le plan), Vivants, Affichage.
-  A droite : "Ma carte", la liste de ce que tu as place, modifie ou masque, puis les proprietes de ce qui est choisi.
+  A droite : "Ma carte", la liste de ce que tu as place, modifie ou masque, puis l'objet choisi, en trois onglets :
+  Place (position, dimensions en metres, solide ou non), Matieres, et Jeu (porte, invite, effet, son).
+  Un point orange a cote d'un onglet : tu y as deja regle quelque chose.
 
 PLACER UN OBJET (onglet Objets)
-  Cherche, clique : le modele tourne en bas a gauche, avec sa taille. "Placer" le pose devant toi, ou glisse-le dans la
-  vue. L'etoile le range dans les favoris. Le globe dit ou le jeu le place.
+  Cherche en francais (tonneau, porte, lit...) ou avec le nom du jeu. Clique : le modele tourne en bas a gauche, avec sa
+  taille. "Placer" le pose devant toi, ou glisse-le dans la vue. L'etoile le range dans les favoris. Le globe dit ou le
+  jeu le place.
   "Seulement ce que le jeu place lui-meme" ecarte les modeles qui ne servent nulle part.
 
 TES MODELES (.glb)
@@ -54,6 +58,7 @@ DEPLACER, TOURNER, AGRANDIR
   Global : les fleches suivent le monde. Local : elles suivent l'objet. Le bouton, ou la touche L, passe de l'un a
   l'autre. Rouge = X, vert = Y, bleu = Z (la hauteur), comme dans le jeu. Pendant le geste, la distance s'affiche.
   L'aimant (M) avance par pas : choisis le pas a cote.
+  Dimensions, a droite : tape directement la largeur, la profondeur ou la hauteur voulue, en metres.
 
 LA CARTE COMPLETE
   Tout le monde ouvert s'affiche au loin, avec les copies allegees du jeu. Le detail se charge autour de toi.
@@ -68,7 +73,7 @@ PORTES
   ou deverrouillee pour tout le monde, ou changer le niveau d'Alohomora demande.
   Une porte deplacee, dupliquee ou ajoutee s'ouvre en jeu avec F, autour de ses gonds. Regle le sens, l'angle et la
   fermeture toute seule ; "Essayer ici" la fait bouger devant toi. Pour une porte double, prends les deux battants.
-  Pour un autre objet, ou un modele a toi : Plus, puis "S'ouvre en jeu avec la touche F".
+  Pour un autre objet, ou un modele a toi : onglet Jeu, puis "S'ouvre en jeu avec la touche F".
 
 VIVANTS (onglet Vivants)
   Personnages, creatures, ennemis, lumieres, sons, effets magiques, textes flottants, zones, murs invisibles, points.
@@ -118,6 +123,7 @@ SCENES (bouton Scenes, en haut)
   et des sons. Elle se regle sur une ligne de temps, en bas de la vue.
   Onglet Monde : cherche "dada", puis "Entrer : DADA 3 Classroom" pour arriver dans la salle de DCFM.
   La grotte de la salle des cartes n'apparait que si tu la demandes : cherche "sanctum".
+  "Voir un exemple" en pose une toute faite devant toi : lis-la, puis retouche-la. C'est le plus simple pour commencer.
   1. "Nouvelle scene" : donne-lui un nom. Le curseur rouge est a 0 : c'est la carte au depart.
   2. Faire apparaitre un objet : clique dessus dans la vue, puis "Faire apparaitre" (grandir, tomber du ciel, sortir du
      sol...). L'effet et le son viennent avec. "Faire disparaitre" et "Animer" marchent pareil.
@@ -159,6 +165,8 @@ ARCANE MP
   Bouton "Envoyer au serveur" : la premiere fois, tape dans sa console : refresh, puis ensure <nom>.
   Ensuite ce bouton suffit : le serveur la recharge tout seul en une seconde, sans deconnecter personne, et
   l'Atelier affiche ce que le serveur a vraiment place, ou refuse.
+  Le voyant, en haut a droite, suit la carte apres l'envoi. Clique dessus : il donne les etapes et la commande a copier.
+    Vert : ta carte est en jeu. Orange : il te reste quelque chose a faire (envoyer, taper ensure, te reconnecter).
   En jeu : /<nom> check dit ce qui s'affiche vraiment, /<nom> recharger relit la carte.
 
 CLAVIER

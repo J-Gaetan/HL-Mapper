@@ -1,4 +1,5 @@
 // Mode Scenes : une piece qui se transforme, reglee sur une ligne de temps. Une scene a des etapes ; la ligne d'une etape decrit comment on y arrive depuis la precedente.
+import { creerExemple } from './exemple.js';
 import * as THREE from 'three';
 import { $, avis, el, essayer, lire, pluriel, retenir, versJeu, versScene } from './commun.js';
 import Mouvement from '../src/web/ressource/server/mouvement.js';
@@ -476,7 +477,9 @@ export function creerScenes(x) {
   const barre = $('scenes');
   async function nouvelleScene() {
     const nom = await nommer('Nouvelle scène', scenes.length ? `Scène ${scenes.length + 1}` : 'Salle de duel', scenes.map((s) => s.nom));
-    if (!nom) return;
+    if (nom) creer(nom);
+  }
+  function creer(nom) {
     const s = { id: neuf(), nom, etats: ['Départ', 'Fin'].map((n, i) => ({ id: neuf(), nom: n, objets: new Map(), reglages: { ...REGLAGES }, ...(i ? { ligne: neuve() } : {}) })), declencheur: { type: 'commande' } };
     scenes.push(s); montrer(s, s.etats[1], 0); x.garder();
   }
@@ -502,7 +505,10 @@ export function creerScenes(x) {
   }
   const ouvrir = (s) => { montrer(s ?? null, s?.etats[1] ?? null, 0); if (s) x.allerA(participants(s).map((id) => trajet(id, s, 1)?.ref).filter(Boolean)); };
 
+  const exemple = creerExemple(x, { arretTotal, montrer, allerAu, appliquer, lirelaligne, durer, creer, viser: (v) => { visee = v; }, get scenes() { return scenes; }, get courant() { return courant; } });
+  const voirExemple = () => { if (barre.hidden) $('modescene').click(); return exemple(); };
   const panneau = creerPanneau({
+    exemple,
     barre, x, trajet, points, participants, mobiles, dire, EPS, modeles: { entree: ENTREES, sortie: SORTIES, anim: ANIMATIONS }, EFFETS, SONS,
     get scenes() { return scenes; }, get courant() { return courant; }, get joue() { return joue; }, get visee() { return visee; }, viser: (v) => { visee = v; }, get auto() { return auto; }, set auto(v) { auto = v; dessiner(); },
     ouvrir, montrer, allerAu, prendre, image, arreter, arretTotal, jouerDepuisIci, aLEnvers: () => lirelaligne(courant.t <= EPS ? courant.etat.ligne.duree : courant.t, 0), enchainer,
@@ -592,5 +598,5 @@ export function creerScenes(x) {
     return { pris, objets, cacher: [...cacher], scenes: sortie };
   }
 
-  return { base, noter, montrer, jouer, dessiner, inspecteur, ecrire, lireProjet, pourArcane, nouvelleScene, participants, dans, arreter, photo, remettre, effacerVisee, oublierVisee: () => { visee = null; }, allerAu, lirelaligne, jouerDepuisIci, arretTotal, appliquer, ajouterEffet, trajet, points, changer, modeles: { ENTREES, SORTIES, ANIMATIONS }, etincelles, get courant() { return courant; }, get liste() { return scenes; }, get joue() { return !!joue; }, barre };
+  return { exemple: voirExemple, base, noter, montrer, jouer, dessiner, inspecteur, ecrire, lireProjet, pourArcane, nouvelleScene, participants, dans, arreter, photo, remettre, effacerVisee, oublierVisee: () => { visee = null; }, allerAu, lirelaligne, jouerDepuisIci, arretTotal, appliquer, ajouterEffet, trajet, points, changer, modeles: { ENTREES, SORTIES, ANIMATIONS }, etincelles, get courant() { return courant; }, get liste() { return scenes; }, get joue() { return !!joue; }, barre };
 }

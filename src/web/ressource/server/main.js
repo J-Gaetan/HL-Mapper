@@ -11,6 +11,7 @@ const PER_TICK = 100;
 /** Modeles importes : le serveur distribue ceux qu'il a trouves en lancant la ressource, et n'en prend de nouveaux qu'au lancement suivant. */
 const packs = () => { try { return (read("modeles.json").paquets || []).join("|"); } catch { return ""; } };
 const SERVED = packs();
+const VERSION = "__VERSION__"; // marque de ces programmes : l'Atelier sait ainsi lesquels tournent
 const waitingPacks = () => packs() !== SERVED && packs() !== "";
 
 const live = new Map(); // id -> { item, kind, handle }
@@ -180,16 +181,24 @@ function hideAll() {
   if (refused) console.warn(`${refused} objets du jeu n'ont pas pu etre masques.`);
 }
 const summary = () => `${live.size}/${ALL.length} elements places, ${hiddenByUs.length} objets du jeu masques.`;
-/** L'Atelier lit ce fichier pour savoir ce que le serveur a vraiment place. Une seule fois par envoi. */
+// L'Atelier lit etat.json pour son voyant : ce que le serveur a place, s'il tourne encore, et qui doit se reconnecter.
+const players = () => { try { return PlayerManager.getAll().map((p) => p.id); } catch { return []; } };
+let state = {};
+try {
+  state = read("etat.json");
+  // Compte rendu d'une version d'avant : s'il est plus recent que les modeles, ils etaient deja distribues.
+  if (state.servis === undefined && state.attente === false && fs.statSync(path.join(ROOT, "etat.json")).mtimeMs >= fs.statSync(path.join(ROOT, "modeles.json")).mtimeMs) state.servis = SERVED;
+} catch { /* premier lancement */ }
+/** Joueurs entres avant que le serveur ne distribue ces modeles : leur jeu ne les a pas. */
+const late = new Set(SERVED === "" ? [] : state.servis === SERVED ? (state.avant || []) : players());
+function note(extra) {
+  state = { ...state, ...extra, version: VERSION, servis: SERVED, avant: [...late], vu: Date.now() };
+  try { fs.writeFileSync(path.join(ROOT, "etat.json"), JSON.stringify(state)); } catch { /* dossier protege : l'Atelier s'en passera */ }
+}
 function report() {
   console.log(summary());
   if (waitingPacks()) console.warn(`De nouveaux modeles attendent : tape ensure ${NAME}, puis reconnecte-toi au jeu, dans cet ordre.`);
-  if (!MAP.envoi) return;
-  try {
-    let known = null;
-    try { known = read("etat.json").envoi; } catch { /* premier envoi */ }
-    if (known !== MAP.envoi) fs.writeFileSync(path.join(ROOT, "etat.json"), JSON.stringify({ envoi: MAP.envoi, places: live.size, total: ALL.length, masques: hiddenByUs.length, voulus: MAP.hide.length, scenes: (MAP.scenes || []).length, attente: waitingPacks(), erreurs: errors.slice(0, 20) }));
-  } catch { /* dossier protege : l'Atelier s'en passera */ }
+  note({ envoi: MAP.envoi, places: live.size, total: ALL.length, masques: hiddenByUs.length, voulus: MAP.hide.length, scenes: (MAP.scenes || []).length, attente: waitingPacks(), erreurs: errors.slice(0, 20) });
 }
 
 // Rechargement a chaud : quand l'Atelier renvoie la carte, seul ce qui a change est refait. Aucun joueur n'est deconnecte.
@@ -197,6 +206,7 @@ const FILE = path.join(ROOT, "map.json");
 const stamp = () => { try { const s = fs.statSync(FILE); return `${s.mtimeMs}|${s.size}`; } catch { return ""; } };
 let applied = stamp();
 let watching = null;
+let beating = null;
 function reload() {
   let next;
   try { next = read("map.json"); } catch (error) { console.error("map.json illisible, la carte reste comme avant :", String(error)); return false; }
@@ -231,12 +241,18 @@ Events.on("resourceStart", (resource) => {
   if (typeof ouvrirScenes === "function") ouvrirScenes();
   if (typeof ouvrirPortes === "function") ouvrirPortes();
   watching = setInterval(() => { const now = stamp(); if (now && now !== applied) { applied = now; reload(); } }, 1000);
+  const here = players();
+  for (const id of late) if (!here.includes(id)) late.delete(id); // partis depuis, ou serveur relance
+  note({ arret: false });
+  beating = setInterval(() => note({ attente: waitingPacks() }), 15000);
 });
 
 Events.on("resourceStop", (resource) => {
   if (resource !== NAME) return;
   stopped = true;
   clearInterval(watching);
+  clearInterval(beating);
+  note({ arret: true });
   if (typeof fermerScenes === "function") fermerScenes();
   if (typeof fermerPortes === "function") fermerPortes();
   for (const key of hiddenByUs) LevelObjects.show(key);
@@ -325,4 +341,7 @@ Events.onClient(`${NAME}:checked`, (player, result) => {
   else if ([...models].some((m) => m.startsWith("/Game/Mods/"))) player.sendChat("Ton jeu n'a pas encore recu les modeles importes : ferme-le, puis reconnecte-toi.");
 });
 
-Events.on("playerDisconnected", (player) => waiting.delete(player.id));
+Events.on("playerDisconnect", (player) => {
+  waiting.delete(player.id);
+  if (late.delete(player.id)) note({});
+});

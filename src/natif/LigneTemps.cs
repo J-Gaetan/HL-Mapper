@@ -45,8 +45,8 @@ public sealed unsafe partial class Application
             if (c is not null && ImGui.Selectable("Aucune : la carte au départ")) { a.ArretTotal(); a.Visee = null; a.MontrerScene(null, null); }
             foreach (var s in a.Scenes) if (ImGui.Selectable(s.Nom + "##" + s.Id, c?.Scene == s)) OuvrirScene(a, s); ImGui.EndCombo(); if (a.Courant != c) return;
         }
-        ImGui.SameLine(); if (Bout("Nouvelle scène")) Nommer("Nouvelle scène", a.Scenes.Count > 0 ? $"Scène {a.Scenes.Count + 1}" : "Salle de duel", "Créer", a.NouvelleScene);
-        if (c is null) { PetitTexte("Une scène, c'est un moment où ta carte s'anime : des objets apparaissent, bougent ou disparaissent, avec des effets et des sons. Crée-en une : sa ligne de temps s'ouvre ici."); return; }
+        ImGui.SameLine(); if (Bout("Nouvelle scène")) Nommer("Nouvelle scène", a.Scenes.Count > 0 ? $"Scène {a.Scenes.Count + 1}" : "Salle de duel", "Créer", a.NouvelleScene); if (c is null) { ImGui.SameLine(); if (Bout("Voir un exemple")) { FaireExemple(); return; } Info("Pose devant toi une petite scène toute faite, à lire puis à modifier"); }
+        if (c is null) { PetitTexte("Une scène, c'est un moment où ta carte s'anime : des objets apparaissent, bougent ou disparaissent, avec des effets et des sons. Crée-en une, ou pars d'un exemple : sa ligne de temps s'ouvre ici."); return; }
         var (scene, etat, t) = (c.Scene, c.Etat, c.T); var etats = scene.Etats; var ligne = etat.Ligne!; var lit = a.EnLecture; var rang = a.Rang; var plusieurs = etats.Count > 2;
         if (plusieurs)
         {

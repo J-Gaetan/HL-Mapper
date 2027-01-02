@@ -29,18 +29,16 @@ export function creerVue(x) {
       if (plafond) couper(Math.min(sol + 2.6, camera.position.y + plafond.distance - 0.05));
       camera.position.y = sol + (plafond ? 16 : 45); camera.rotation.set(-Math.PI / 2 + 0.0001, 0, 0); dessus = avant;
     }
-    $('dessus').classList.toggle('actif', !!dessus); x.actif(500);
+    x.actif(500);
   }
-  $('dessus').onclick = () => { basculerDessus(); $('c').focus(); };
 
   // ------------------------------------------------------------- a pied
   function marcher(oui = !pied) {
     if (oui && dessus) basculerDessus();
-    pied = oui ? { v: 0, sol: false } : null; $('pied-a').classList.toggle('actif', !!pied);
+    pied = oui ? { v: 0, sol: false } : null;
     if (pied) { camera.position.y = solSous() + TETE; avis('À pied : ZQSD pour marcher, Maj pour courir, Espace pour sauter, P pour revenir au vol.'); }
     $('c').focus(); x.actif(500);
   }
-  $('pied-a').onclick = () => marcher();
   const libre = (d, l) => ![0.45, 1.3].some((h) => x.rayon(new THREE.Vector3(camera.position.x, camera.position.y - TETE + h, camera.position.z), d, l + 0.35, true));
   /** Un pas de marche. dir : ce que demandent les touches, a plat. */
   function pas(dir, vite, saut, dt) {

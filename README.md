@@ -16,8 +16,9 @@ Projet non officiel, sans lien avec les éditeurs du jeu ni avec Arcane MP. Aucu
 - Ouvrir et fermer des portes : celles du jeu pour tout le serveur, celles qu'on ajoute avec la touche F.
 - Placer personnages, créatures, ennemis, lumières, sons, effets, textes, zones et murs invisibles, avec des trajets tracés à la souris.
 - Créer des scènes sur une ligne de temps : objets qui apparaissent, bougent et disparaissent, avec des effets et des sons du jeu.
+- Chercher en français parmi les 29 000 modèles du jeu, et lire ou taper les dimensions d'un objet en mètres.
 - Enregistrer des kits réutilisables ; tout est gardé dans un brouillon avec historique.
-- Envoyer la carte au serveur, sur le même PC ou sur une autre machine en SFTP. Il la recharge sans déconnecter les joueurs.
+- Envoyer la carte au serveur, sur le même PC ou sur une autre machine en SFTP. Il la recharge sans déconnecter les joueurs, et un voyant dit en permanence ce qu'il reste à faire.
 - Faire l'aller-retour avec Blender grâce à l'extension fournie.
 - Importer ses propres modèles `.glb` et ses images, les placer ou en habiller les objets du jeu. Pour qu'ils apparaissent en jeu, Unreal Engine 4.27 les convertit au moment de l'envoi, puis l'Atelier les met au format exact du jeu.
 

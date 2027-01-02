@@ -220,6 +220,8 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
             case "kit" when ecriture: return ("application/json", Json(GarderKit(corps())));
             case "kit": return ("application/json", File.ReadAllBytes(FichierKit(q["nom"], true)));
             case "kit-retirer" when ecriture: return ("application/json", Json(RetirerKit(corps())));
+            case "mots": return ("application/json", Json(Mots.PourLaPage()));
+            case "serveur": return ("application/json", Json(EtatServeur(q["nom"], q["frais"] == "1")));
             case "envoi": return ("application/json", Json(Envoi(q["nom"])));
             case "reglages" when ecriture: return ("application/json", Json(Regler(corps())));
             case "distant" when ecriture: return ("application/json", Json(EssayerDistant(corps())));
@@ -363,7 +365,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         var images = genre == "matieres" && !poses ? jeu.Perso.Liste().Where(f => f.Image && mots.All(m => f.Titre.Contains(m, StringComparison.OrdinalIgnoreCase) || f.Nom.Contains(m, StringComparison.OrdinalIgnoreCase))).Select(f => f.Sous("M1")).ToList() : [];
         if (genre == "perso") tous = [.. jeu.Perso.Liste().Select(f => f.Chemin)]; else
         lock (_verrou) tous = genre == "sons" ? jeu.Sons() : jeu.Fiches(genre switch { "vivants" => "SK_", "matieres" => "MI_", "effets" => "VFX_NS_", _ => "SM_" });
-        var trouves = tous.Where(c => mots.All(m => c.Contains(m, StringComparison.OrdinalIgnoreCase)) && (pose is null || pose(c))).ToList();
+        var cherches = Mots.Couper(texte); var trouves = tous.Where(c => cherches.All(m => m.Va(c)) && (pose is null || pose(c))).ToList();
         return new { total = images.Count + trouves.Count, modeles = images.Concat(trouves).Take(240) };
     }
 
@@ -725,6 +727,18 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
     /// <summary>Dossier ou s'ecrivent les ressources : celui du serveur, ou une copie locale quand il est loin.</summary>
     private string Racine => !r.Distant.Actif && r.Ressources != "" ? r.Ressources : Path.Combine(r.Sortie, "ressources");
 
+    /// <summary>Les deux programmes de la ressource, et leur marque : le script la rend dans etat.json, on sait ainsi lesquels tournent.</summary>
+    private static (Dictionary<string, string> Codes, string Marque) Programmes(string nom)
+    {
+        string Code(string cote, params string[] morceaux) => string.Join("\n", morceaux.Select(m => Encoding.UTF8.GetString(Interne($"ressource/{cote}/{m}.js")))).Replace("__NAME__", nom);
+        var l = new Dictionary<string, string> { ["server"] = Code("server", "mouvement", "main", "scenes", "portes"), ["client"] = Code("client", "main", "scenes") };
+        var marque = HLExtracteur.Voyant.Version(l["server"] + l["client"]); l["server"] = l["server"].Replace("__VERSION__", marque); return (l, marque);
+    }
+    private Voyant Voyant => _voyant ??= new(r, _projets, () => Racine);
+    private Voyant? _voyant;
+    private object EtatServeur(string? nom, bool frais) => Voyant.Dire(nom, nom is null or "" ? "" : _marques.GetOrAdd(Nom(nom), n => Programmes(n).Marque), frais);
+    private readonly ConcurrentDictionary<string, string> _marques = new();
+
     private object Exporter(JsonObject d)
     {
         var nom = Nom(d["nom"]?.GetValue<string>());
@@ -865,12 +879,12 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         // Les programmes de la ressource sont les memes pour toutes les cartes : tant qu'ils ne changent pas, map.json suffit et le serveur le relit tout seul.
         var nouveau = !File.Exists(manifeste);
         var programmes = nouveau;
+        var (codes, _) = Programmes(nom);
         foreach (var cote in new[] { "server", "client" })
         {
             Directory.CreateDirectory(Path.Combine(cible, cote));
-            string[] morceaux = cote == "server" ? ["mouvement", "main", "scenes", "portes"] : ["main", "scenes"];
             var f = Path.Combine(cible, cote, "main.js");
-            var code = string.Join("\n", morceaux.Select(m => Encoding.UTF8.GetString(Interne($"ressource/{cote}/{m}.js")))).Replace("__NAME__", nom);
+            var code = codes[cote];
             if (File.Exists(f) && File.ReadAllText(f) == code) continue;
             File.WriteAllText(f, code);
             programmes = true;
@@ -899,6 +913,7 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
         var paquets = Paquets(cible, nom, importes.Count > 0, prets);
         Ecrire(Path.Combine(cible, "map.json"), carte); // en dernier : c'est lui que le serveur surveille
         if (loin) r.Distant.Deposer(nom, cible, programmes, paquets);
+        Voyant.Noter(nom, envoi, nouveau, prets is null ? importes.Count : 0);
         return new { dossier = loin ? $"{r.Distant.Adresse} : {r.Distant.Dossier}/{nom}" : cible, distant = loin, places = objets.Count, vivants = actifs, masques = cacher.Count, murs = murs.Count, surServeur = loin || r.Ressources != "", nouveau, programmes, envoi, modeles = importes.Count, paquets = paquets is not null, invisibles = prets is null ? importes.Count : 0, images = prets is null ? importes.Count(f => f.Image) : 0 };
     }
 
@@ -938,9 +953,6 @@ public sealed class Serveur(Reglages r, Func<Jeu> ouvrir)
     /// <summary>Ce que le serveur de jeu dit de la derniere carte qu'il a appliquee.</summary>
     private object Envoi(string? nom)
     {
-        var f = Path.Combine(Racine, Nom(nom), "etat.json");
-        if (r.Distant.Actif) r.Distant.CompteRendu(Nom(nom), Path.GetDirectoryName(f)!);
-        try { return File.Exists(f) ? JsonNode.Parse(File.ReadAllText(f))! : new JsonObject(); }
-        catch (Exception e) when (e is IOException or JsonException) { return new JsonObject(); }
+        return Voyant.CompteRendu(Nom(nom), TimeSpan.FromMilliseconds(900));
     }
 }

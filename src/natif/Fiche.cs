@@ -57,7 +57,7 @@ public sealed unsafe partial class Application
     private (int I, double V)? Trois(string titre, string[] noms, double[] v, uint[] c, string format) { Etiquette(titre); (int, double)? r = null; var large = (ImGui.GetContentRegionAvail().X - E(12)) / 3; ImGui.PushID(titre); for (var i = 0; i < 3; i++) if (Axe(noms[i], v[i], c[i], format, large) is { } x) r = (i, x); ImGui.NewLine(); ImGui.PopID(); return r; }
     private static readonly uint[] Xyz = [0xff4c57e5, 0xff5cb262, 0xffee9352], Pyr = [0xff5cb262, 0xffee9352, 0xff4c57e5];
 
-    private string _nomFiche = "", _nomDe = ""; private bool _plusOuvert; private List<string>? _aides; private int _aidesDe = -1;
+    private string _nomFiche = "", _nomDe = ""; private List<string>? _aides; private int _aidesDe = -1;
     private void Proprietes()
     {
         if (_atelier is not { } a) return;
@@ -79,7 +79,10 @@ public sealed unsafe partial class Application
         }
         if (seul is null) { PrendreLarge(a, fiches, mobiles); return; }
 
-        var e = seul; var genre = e.Vif.S("genre");
+        var e = seul; var genre = e.Vif.S("genre"); var vu = e.Vivant ? OngletsFiche("vif", ["Réglages", "Place"], ref _ongletVif, [false, false]) + 3 : OngletsFiche("objet", ["Place", "Matières", "Jeu"], ref _ongletFiche, [false, Rhabille(e), e.Plus is not null || e.Porte is not null || e.Verrou is not null]);
+        if (vu == 1) { FicheMatieres(a, e); return; }
+        if (vu == 2) { FicheJeu(a, e); return; }
+        if (vu == 3) { if (e.Mobile) FicheVive(a, e); return; }
         if (e.Mobile)
         {
             var i = Chargeur.Instancier(e.T); var q = Angles.De(e.T);
@@ -88,21 +91,63 @@ public sealed unsafe partial class Application
             { var n = Angles.Vers(r.I == 0 ? r.V : q.Pitch, r.I == 1 ? r.V : q.Yaw, r.I == 2 ? r.V : q.Roll); var neuf = new Quaternion((float) n[0], (float) n[2], (float) n[1], (float) -n[3]); a.Appliquer(Geste.De(i.P) with { Tourne = Quaternion.Normalize(neuf * Quaternion.Conjugate(i.Q)) }); return; }
             if (genre is not ("lumiere" or "son" or "texte" or "point") && Trois(genre is "zone" or "mur" ? "Dimensions (m)" : "Taille", ["X", "Y", "Z"], [e.T[7], e.T[8], e.T[9]], Xyz, "%.3f") is { } k && Math.Abs(k.V) is >= .001 and <= 1000 && e.T[7 + k.I] != 0)
             { var f = (float) (k.V / e.T[7 + k.I]); a.Appliquer(Geste.De(i.P) with { Agrandi = k.I == 0 ? new(f, 1, 1) : k.I == 1 ? new(1, 1, f) : new(1, f, 1), Axes = i.Q }); return; }
-            if (e.Vivant) FicheVive(a, e);
-            else { var bloque = e.Collision; if (Coche2("Solide (bloque les joueurs)", ref bloque)) a.Editer(e.Id, x => x.Collision = bloque); Info("Décoché, les joueurs passent au travers"); }
-            if (!e.Vivant && Atelier.RessembleAUnePorte(e)) FichePorte(a, e);
+            if (!e.Vivant) { if (Dimensions(a, e, i)) return; var bloque = e.Collision; if (Coche2("Solide (bloque les joueurs)", ref bloque)) a.Editer(e.Id, x => x.Collision = bloque); Info("Décoché, les joueurs passent au travers"); }
             if (a.Modifs.Any(x => x.Id == e.Id)) { Etiquette("Couche"); var couche = e.Couche; if (Champ("couche", ref couche, 40)) a.Editer(e.Id, x => x.Couche = couche.Trim() is { Length: > 0 } z ? z : "Base"); }
-            if (!e.Vivant && !Atelier.ASaPlace(e)) EnPlus(a, e);
         }
         PrendreLarge(a, fiches, mobiles);
         var principal = e.Vivant ? "" : e.Modele != "" ? e.Modele : e.Pieces?.FirstOrDefault()?.Modele ?? "";
         if (principal != "") { if (Bout("Où ailleurs ?")) OuTrouver(principal); Info("Tous les endroits du monde où ce modèle est posé"); ImGui.SameLine(); if (Bout("Fichier")) OuvrirFichiers(principal); Info("Ouvrir dans l'explorateur"); ImGui.SameLine(); }
         if (Bout("Copier la position")) Copier(FormattableString.Invariant($"{e.T[0]:0.0}, {e.T[1]:0.0}, {e.T[2]:0.0}"));
         if (e.Vivant) return;
-        if (e.Modele != "" || e.Pieces is { Count: > 0 }) FicheMatieres(a, e);
         void Fait(string t, string v) { if (v == "") return; Etiquette(t); PetitTexte(v, new Vector4(.78f, .81f, .83f, 1)); }
         Fait("Modèle", e.Modele != "" ? e.Modele : string.Join(", ", e.Pieces?.Select(p => Atelier.NomDe(p.Modele)).Take(12) ?? [])); Fait("Niveau (IMAP)", e.N == "" ? "" : Repertoire.NomCourt(e.N)); Fait("Type", e.Classe); Fait("Identifiant", e.Cle ?? "");
     }
+
+    private int _ongletFiche, _ongletVif;
+    /// <summary>Les onglets d'un objet, dessines comme ceux de gauche. Un point dit ou tu as deja regle quelque chose.</summary>
+    private int OngletsFiche(string id, string[] noms, ref int ici, bool[] regles)
+    {
+        ImGui.PushID(id); ImGui.Spacing(); var d = ImGui.GetWindowDrawList(); var p = ImGui.GetCursorScreenPos(); var total = ImGui.GetContentRegionAvail().X; var large = total / noms.Length; var h = E(30);
+        for (var i = 0; i < noms.Length; i++)
+        {
+            var q = p + new Vector2(large * i, 0); ImGui.SetCursorScreenPos(q); if (ImGui.InvisibleButton(noms[i], new(large, h)) || Voulu(noms[i])) ici = i; var t = ImGui.CalcTextSize(noms[i]); var x = q + new Vector2((large - t.X) / 2, (h - t.Y) / 2);
+            d.AddText(x, i == ici || ImGui.IsItemHovered() ? Encre : DouxU, noms[i]); if (regles[i]) d.AddCircleFilled(x + new Vector2(t.X + E(8), t.Y / 2 + 1), E(2.5f), VifU); if (i == ici) d.AddRectFilled(q + new Vector2(0, h - E(2)), q + new Vector2(large, h), VifU);
+        }
+        d.AddLine(p + new Vector2(-E(12), h), p + new Vector2(total + E(12), h), Trait); ImGui.SetCursorScreenPos(p + new Vector2(0, h + E(8))); ImGui.PopID(); return ici;
+    }
+    private static bool Rhabille(Element e) => e.Modele != "" ? e.Habits != (e.Habits0 ?? (e.Cle is null ? "" : e.Habits)) : e.Pieces?.Any(p => p.Habits0 is { } o && o != p.Habits) == true;
+
+    private void FicheJeu(Atelier a, Element e)
+    {
+        if (!e.Mobile) { PetitTexte("Ce morceau de décor ne se règle pas : il reste comme dans le jeu."); return; }
+        var porte = Atelier.RessembleAUnePorte(e); if (porte) FichePorte(a, e);
+        if (Atelier.ASaPlace(e)) { if (porte) ImGui.Spacing(); PetitTexte("Cet objet est à sa place d'origine : il se comporte comme dans le jeu. Déplace-le, tourne-le ou duplique-le, et tu pourras lui donner une invite, un effet, un son, ou en faire une porte."); return; }
+        EnPlus(a, e);
+    }
+
+    // ---------------------------------------------------------------- dimensions
+
+    private string _mesureDe = ""; private Vector3? _mesure3;
+    private static string M(double v) => v >= 100 ? $"{v:0} m" : v >= 1 ? FormattableString.Invariant($"{v:0.00} m").Replace('.', ',') : $"{v * 100:0.#} cm".Replace('.', ',');
+    /// <summary>Largeur, profondeur et hauteur en metres. Elles se tapent aussi : plus simple que de chercher la bonne echelle. Rend vrai si l'objet vient de changer.</summary>
+    private bool Dimensions(Atelier a, Element e, Instance i)
+    {
+        if (e.Modele == "")
+        {
+            if (a.Boite([e.Id], true) is not { } b) return false; var t = b.Haut - b.Bas; Etiquette("Dimensions"); PetitTexte($"{M(t.X)} x {M(t.Z)} au sol, {M(t.Y)} de haut", new Vector4(.78f, .81f, .83f, 1)); return false;
+        }
+        if (_mesureDe != e.Modele) { _mesureDe = e.Modele; _mesure3 = null; var m = e.Modele; Faire(() => _chargeur!.BoiteDe(m), b => { if (_mesureDe == m) _mesure3 = b is { } x ? x.Haut - x.Bas : null; }, _ => { }); }
+        if (_mesure3 is not { } o) return false; double[] brut = [o.X, o.Z, o.Y], v = [.. brut.Select((x, k) => x * Math.Abs(e.T[7 + k]))]; // jeu : X, Y, hauteur ; scene : X, hauteur, Y
+        if (Trois("Dimensions (m)", ["Largeur (X)", "Profondeur (Y)", "Hauteur (Z)"], v, Xyz, "%.2f") is { } k2 && k2.V is >= .001 and <= 20000 && v[k2.I] > 1e-6 && Math.Abs(k2.V / v[k2.I] * e.T[7 + k2.I]) is >= .001 and <= 1000)
+        { var f = (float) (k2.V / v[k2.I]); a.Appliquer(Geste.De(i.P) with { Agrandi = k2.I == 0 ? new(f, 1, 1) : k2.I == 1 ? new(1, 1, f) : new(1, f, 1), Axes = i.Q }); return true; }
+        var (grand, echelle, petite, aMoi) = (v.Max(), e.T.Skip(7).Take(3).Max(Math.Abs), e.T.Skip(7).Take(3).Min(Math.Abs), Perso.Est(e.Modele) && !_importes.Any(f => f.Image && f.Chemin.Equals(e.Modele, StringComparison.OrdinalIgnoreCase))); var dit = "";
+        if (grand > 150 && (echelle > 3 || aMoi)) dit = $"Immense : {M(grand)}. Un joueur mesure environ 1,80 m."; else if (grand < .03 && (petite < .3 || aMoi)) dit = $"Minuscule : {M(grand)}. On ne le verra presque pas en jeu.";
+        if (aMoi && (echelle >= 20 || petite <= .05)) dit += $"{(dit == "" ? "" : " ")}Son modèle sort de Blender à la mauvaise taille ({M(brut.Max())}). Dans Blender : Ctrl+A > Échelle, règle sa vraie taille, puis réimporte-le.";
+        if (dit == "") return false; PetitTexte(dit, Vif);
+        if (Bout($"Remettre à {M(brut.Max())}")) { a.Appliquer(Geste.De(i.P) with { Agrandi = new((float) (1 / Math.Abs(e.T[7])), (float) (1 / Math.Abs(e.T[9])), (float) (1 / Math.Abs(e.T[8]))), Axes = i.Q }); return true; } Info("La taille du modèle, à l'échelle 1"); return false;
+    }
+    /// <summary>Le groupe suivant se met a droite du precedent, a la meme hauteur : sans ca, son titre tombe un peu plus bas.</summary>
+    private void ACote() { var y = ImGui.GetItemRectMin().Y; ImGui.SameLine(0, E(8)); ImGui.SetCursorScreenPos(new(ImGui.GetCursorScreenPos().X, y - ImGui.GetStyle().FramePadding.Y)); }
     private void Copier(string t) { ImGui.SetClipboardText(t); Dire("Copié : " + t); }
 
     private void PrendreLarge(Atelier a, List<Element> fiches, bool mobiles)
@@ -148,16 +193,16 @@ public sealed unsafe partial class Application
 
     private void EnPlus(Atelier a, Element e)
     {
-        ImGui.Spacing(); ImGui.SetNextItemOpen(_plusOuvert, ImGuiCond.Always); _plusOuvert = ImGui.CollapsingHeader("Plus"); if (!_plusOuvert) return; var p = e.Plus; ImGui.PushID(e.Id);
+        if (Atelier.RessembleAUnePorte(e)) Groupe("En jeu"); var p = e.Plus; ImGui.PushID(e.Id);
         void Ecrire(string k, JsonNode? v) => a.Editer(e.Id, x => { var n = (JsonObject?) x.Plus?.DeepClone() ?? []; if (v is null) n.Remove(k); else n[k] = v; x.Plus = n.Count > 0 ? n : null; });
         void Texte(string t, string k, string motif, string dit, string aide = "", string vide = "aucun", uint max = 200) { Etiquette(t); Info(aide); var v = p.S(k); if (!Champ(k, ref v, max, vide)) return; v = v.Trim(); if (v != "" && motif != "" && !Regex.IsMatch(v, $"^(?:{motif})$")) { Mal(dit); return; } Ecrire(k, v == "" ? null : v); }
         void Nb(string t, string k, double min, double max, string vide, float l) { ImGui.BeginGroup(); Etiquette(t); var v = p?[k] is null ? "" : p.D(k).ToString(System.Globalization.CultureInfo.InvariantCulture); if (Champ(k, ref v, 12, vide, l)) Ecrire(k, double.TryParse(v.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture, out var x) ? Math.Clamp(x, min, max) : null); ImGui.EndGroup(); }
-        if (!Atelier.RessembleAUnePorte(e)) FichePorte(a, e);
         if (e.Modele != "") { var libre = p.B("physique"); if (Coche2("Libre : tombe et se pousse", ref libre)) Ecrire("physique", libre ? true : null); Info("Il tombe, roule, et les joueurs peuvent le pousser ou le lancer"); }
         const string chemin = "/[A-Za-z0-9_]+(/[^/.\\s]+)+\\.[^/.\\s]+", dit = "Il faut le chemin complet, /Game/…/Nom.Nom : le bouton « Copier son chemin » de la bibliothèque le donne.";
         Texte("Invite affichée de près", "invite", "", "", "Une ligne au-dessus de l'objet, visible à moins de 2,50 m. Ce qui se passe ensuite est à écrire dans tes scripts.", "aucune", 80);
-        var m = (ImGui.GetContentRegionAvail().X - E(8)) / 2; Nb("Visible jusqu’à (m)", "vu", 1, 2000, "toujours", m); ImGui.SameLine(0, E(8)); Nb("Chargé jusqu’à (m)", "charge", 5, 2000, "500", m);
+        var m = (ImGui.GetContentRegionAvail().X - E(8)) / 2; Nb("Visible jusqu’à (m)", "vu", 1, 2000, "toujours", m); ACote(); Nb("Chargé jusqu’à (m)", "charge", 5, 2000, "500", m);
         Texte("Effet attaché", "effet", chemin, dit); Texte("Son en continu", "son", "[A-Za-z0-9_]{1,128}", "Le nom d'un son du jeu, comme dans l'onglet Vivants."); if (Atelier.NomDe(e.Modele).StartsWith("SK_")) Texte("Animation", "animation", chemin, dit); Nb("Monde virtuel", "monde", 0, 65535, "0, celui de tous", -1); ImGui.PopID();
+        if (!Atelier.RessembleAUnePorte(e)) FichePorte(a, e);
     }
 
     // ---------------------------------------------------------------- matieres
@@ -168,10 +213,10 @@ public sealed unsafe partial class Application
     private void FicheMatieres(Atelier a, Element e)
     {
         var parties = new List<(string Modele, string Habits, string Habits0, List<int> L)>(); void Ajouter(string m, string h, string h0, int n) { var k = parties.FindIndex(p => p.Modele == m && p.Habits == h); if (k < 0) parties.Add((m, h, h0, [n])); else parties[k].L.Add(n); }
-        if (e.Modele != "") Ajouter(e.Modele, e.Habits, e.Habits0 ?? "", -1); for (var n = 0; n < (e.Pieces?.Count ?? 0); n++) if (e.Pieces![n] is { G: not "aides" } p) Ajouter(p.Modele, p.Habits, p.Habits0 ?? p.Habits, n); if (parties.Count == 0) return;
+        if (e.Modele != "") Ajouter(e.Modele, e.Habits, e.Habits0 ?? "", -1); for (var n = 0; n < (e.Pieces?.Count ?? 0); n++) if (e.Pieces![n] is { G: not "aides" } p) Ajouter(p.Modele, p.Habits, p.Habits0 ?? p.Habits, n); if (parties.Count == 0) { PetitTexte("Aucune matière à changer sur cet objet."); return; }
         var ici0 = Math.Max(0, _partie.Id == e.Id ? parties.FindIndex(p => p.L.Contains(_partie.M)) : 0); var (modele, habits, habits0, l) = parties[ici0];
         if (_matieresDe != modele) { _matieresDe = modele; _matieres = []; Faire(() => _chargeur!.MatieresDe(modele), r => { if (_matieresDe == modele) _matieres = r; }, _ => { }); }
-        if (_matieres.Count == 0 && parties.Count == 1) return; Groupe("Matières"); var h = LireHabits(habits); var d = LireHabits(habits0);
+        if (_matieres.Count == 0 && parties.Count == 1) { PetitTexte("Aucune matière à changer sur cet objet."); return; } var h = LireHabits(habits); var d = LireHabits(habits0);
         if (parties.Count > 1)
         {
             string Dit(int k) => Joli(parties[k].Modele) + (parties[k].L.Count > 1 ? $" ({parties[k].L.Count})" : ""); ImGui.SetNextItemWidth(-1);
@@ -207,7 +252,7 @@ public sealed unsafe partial class Application
             if (Fort("Mettre mon image…")) ChoisirFichier("Choisir une image", "Images\0*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tga\0\0", "Chemin de l'image.", f => { Fermer(); ImporterFichier(f, "", Mettre); });
             ImGui.SameLine(); ImGui.BeginDisabled(actuelle == ""); if (Bout("Enregistrer l'image actuelle")) EnregistrerImage(actuelle); ImGui.EndDisabled();
             PetitTexte("Pour repeindre cet objet : enregistre son image, retouche-la, puis remets-la ici."); ImGui.Spacing();
-            ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##q", "Ou une matière du jeu, ex. wood, stone, gold", ref q, 60);
+            ImGui.SetNextItemWidth(-1); ImGui.InputTextWithHint("##q", "Ou une matière du jeu, ex. bois, pierre, or", ref q, 60);
             if (q != faite && ImGui.GetTime() > quand) { faite = q; quand = ImGui.GetTime() + .25; var t = q; Faire(() => Trouver(t, "MI_", false), r => { if (faite == t) (l, total) = r; }); }
             PetitTexte(Pluriel(total, "matière")); ImGui.BeginChild("##grille", new(0, E(420))); Grille("matieres", l.Count, k => NomMatiere(l[k]), k => (_vignettes!.DeMatiere(l[k], out var v), v), k => { Fermer(); Mettre(l[k]); }, aide: k => Perso.Est(l[k]) ? "Une image à toi" : l[k]); ImGui.EndChild(); if (Bout("Annuler")) Fermer();
         }, 620);
@@ -230,7 +275,7 @@ public sealed unsafe partial class Application
         void Nb(string t, string k, double min, double max, double f = 1, float l = -1) { ImGui.BeginGroup(); Etiquette(t); if (Nombre2(k, Math.Round(v.D(k) / f, 3), min, max, l) is { } n) Ecrire(k, n * f); ImGui.EndGroup(); }
         void Choix(string t, string k, (string, string)[] l, float large = -1) { ImGui.BeginGroup(); Etiquette(t); if (Liste(k, l, v.S(k), out var n, large)) Ecrire(k, n); ImGui.EndGroup(); }
         void Coche(string t, string k) { var x = v.B(k); if (Coche2(t, ref x)) Ecrire(k, x); }
-        var m = (ImGui.GetContentRegionAvail().X - E(8)) / 2; void Cote() => ImGui.SameLine(0, E(8));
+        var m = (ImGui.GetContentRegionAvail().X - E(8)) / 2; void Cote() => ACote();
         Etiquette("Nom dans ta carte"); if (_nomDe != e.Id || !ImGui.IsAnyItemActive()) (_nomDe, _nomFiche) = (e.Id, e.Nom); if (Champ("nomvif", ref _nomFiche)) a.Editer(e.Id, x => x.Nom = _nomFiche.Trim() is { Length: > 0 } n ? n : g.Un);
         if (v["ref"] is not null && Bout($"Changer de {g.Un.ToLowerInvariant()}…")) DebuterChangement(e);
         switch (genre)
@@ -240,7 +285,7 @@ public sealed unsafe partial class Application
             case "ennemi": Choix("Camp", "attitude", [("hostile", "Ennemi"), ("friendly", "Allié")], m); Cote(); Choix("Sans trajet", "repos", [("native", "Comme dans le jeu"), ("wander", "Se promène"), ("stand", "Monte la garde")], m); Nb("Vie (0 = du jeu)", "vie", 0, 1e7, 1, m); Cote(); Nb("Revient après (s)", "retour", 0, 86400, 1, m); Info("0 : il ne revient pas"); Coche("Immobile et ne combat pas", "immobile"); break;
             case "lumiere":
                 Etiquette("Couleur"); var c = Hexa(_couleurDe == e.Id ? _couleur : v.S("couleur", "#ffffff")); ImGui.SetNextItemWidth(-1); if (ImGui.ColorEdit3("##couleur", ref c, ImGuiColorEditFlags.DisplayHex)) (_couleurDe, _couleur) = (e.Id, Hexa(c)); if (_couleurDe == e.Id && ImGui.IsItemDeactivatedAfterEdit()) { var n = _couleur; _couleurDe = ""; Ecrire("couleur", n); } // un seul pas a annuler
-                Nb("Force", "force", 0, 100000, 1, m); Info("1 : une bougie, 60 : un réverbère"); Cote(); Nb("Portée (m)", "portee", .5, 1000, 100, m); if (v.S("sorte") == "spot") Nb("Ouverture (degrés)", "angle", 2, 160); Coche("Projette des ombres (plus lourd en jeu)", "ombres"); break;
+                Nb("Force", "force", 0, 100000, 1, m); Info("1 : une bougie, 60 : un réverbère"); Cote(); Nb("Portée (m)", "portee", .5, 1000, 100, m); if (v.S("sorte") == "spot") Nb("Ouverture (degrés)", "angle", 2, 160); Coche("Projette des ombres (plus lourd)", "ombres"); break;
             case "son": Nb("On l’entend jusqu’à (m)", "portee", 1, 1000, 100); PetitTexte($"Événement du jeu : {v.S("ref")}. S'il tourne en boucle dans le jeu, il tourne en boucle ici ; sinon il se joue quand un joueur arrive."); break;
             case "effet": Nb("Visible jusqu’à (m)", "portee", 5, 1500, 100); PetitTexte(v.S("ref")); break;
             case "texte": Etiquette("Texte"); if (_texteDe != e.Id) (_texteDe, _texte) = (e.Id, v.S("texte")); ImGui.InputTextMultiline("##texte", ref _texte, 240, new(-1, E(64))); if (ImGui.IsItemDeactivatedAfterEdit()) Ecrire("texte", _texte.Trim() is { Length: > 0 } x ? x : "Mon texte"); else if (!ImGui.IsItemActive()) _texte = v.S("texte"); Nb("Taille", "taille", 8, 120, 1, m); Cote(); Nb("Lisible jusqu’à (m)", "portee", 1, 300, 100, m); break;

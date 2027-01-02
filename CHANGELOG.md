@@ -1,5 +1,19 @@
 # Versions
 
+## 0.14.0
+
+L'interface te dit où tu en es, et range mieux ce qui était caché. Les couleurs et la disposition ne changent pas.
+
+- Voyant du serveur, en haut à droite : « Serveur à jour », « Changements à envoyer », « Tape ensure », « Reconnecte-toi au jeu », « Serveur arrêté ». Un clic donne les étapes, avec la commande à copier. Il prévient aussi quand des joueurs déjà connectés n'ont pas encore tes modèles.
+- Panneau de droite en trois onglets : Place, Matières et Jeu. Les matières étaient tout en bas, les réglages de jeu dans « Plus ».
+- Dimensions en mètres de l'objet choisi, à lire ou à taper. L'Atelier prévient quand un objet est immense ou minuscule, et le remet à sa taille en un clic.
+- Barre d'outils allégée : les outils de tous les jours restent, les autres sont dans les menus Fichier et Vue.
+- Recherche en français : « tonneau », « porte », « fumée », « bois », « bibliothèque »… pour les modèles, les effets, les sons, les matières et les lieux. Les noms du jeu marchent toujours.
+- Scènes : « Voir un exemple » pose devant toi une petite scène toute faite, à lire puis à modifier.
+- Serveur : un joueur qui se déconnecte est maintenant bien oublié par les scènes.
+
+Les programmes du serveur ont changé : après ton prochain envoi, tape une fois `ensure <carte>` dans sa console.
+
 ## 0.13.1
 
 - L'application ne se ferme plus quand on réimporte un modèle pendant qu'elle l'affiche.

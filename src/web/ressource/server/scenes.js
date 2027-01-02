@@ -282,7 +282,7 @@ const touches = () => JSON.stringify([...[...SCENES.values()].filter((s) => s.de
 const abonnes = new Map(); // joueurs dont la page cliente est prete
 function annoncerTouches() { const t = touches(); for (const player of abonnes.values()) try { player.emit(`${NAME}:touches`, t); } catch { /* il vient de partir */ } }
 Events.onClient(`${NAME}:scenes`, (player) => { abonnes.set(player.id, player); player.emit(`${NAME}:touches`, touches()); if (typeof verrous !== "undefined" && verrous.length) player.emit(`${NAME}:verrous`, listeVerrous()); });
-Events.on("playerDisconnected", (player) => abonnes.delete(player.id));
+Events.on("playerDisconnect", (player) => abonnes.delete(player.id));
 Events.onClient(`${NAME}:agir`, (player, nom) => {
   if (String(nom).startsWith("porte:")) { const p = PORTES.get(String(nom).slice(6)); if (p) actionnerPorte(player, p); return; }
   const s = SCENES.get(plat(nom)), d = s?.declencheur, p = player.position;

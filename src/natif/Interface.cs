@@ -177,7 +177,7 @@ public sealed unsafe partial class Application
             if (ImGui.BeginMenu("Fichier"))
             {
                 Entree("Nouvelle carte", Recommencer); Entree("Ouvrir…", OuvrirProjets, "Ctrl+O"); Entree("Enregistrer", Enregistrer, "Ctrl+S"); Entree("Versions précédentes…", VersionsPrecedentes, possible: a.Nom is not null); ImGui.Separator();
-                Entree("Envoyer au serveur", Envoyer); Entree("Exporter…", () => Exporter(null)); ImGui.Separator(); Entree("Importer un modèle ou une image…", ImporterModele); Entree("Reprendre de Blender…", ReprendreDeBlender); ImGui.Separator(); Entree("Fichiers du jeu…", () => OuvrirFichiers(null)); Entree("Réglages…", OuvrirReglages); ImGui.Separator(); Entree("Quitter", () => Glfw.glfwSetWindowShouldClose(_f, 1), "Alt+F4"); ImGui.EndMenu();
+                Entree("Envoyer au serveur", Envoyer); Entree("Où en est mon serveur…", OuvrirServeur); ImGui.Separator(); Entree("Exporter vers Blender…", () => Exporter(null)); Entree("Reprendre de Blender…", ReprendreDeBlender); Entree("Importer un modèle ou une image…", ImporterModele); ImGui.Separator(); Entree("Fichiers du jeu…", () => OuvrirFichiers(null)); Entree("Réglages…", OuvrirReglages); ImGui.Separator(); Entree("Quitter", () => Glfw.glfwSetWindowShouldClose(_f, 1), "Alt+F4"); ImGui.EndMenu();
             }
             if (ImGui.BeginMenu("Édition"))
             {
@@ -213,10 +213,10 @@ public sealed unsafe partial class Application
             }
             if (ImGui.BeginMenu("Aide"))
             {
-                Entree("Raccourcis", Raccourcis, "F1"); Entree("Faire une scène", () => { _ligneVoulue = true; Dire("Clique sur « Nouvelle scène » dans le bandeau du bas, puis choisis des objets."); }); Entree("Mesurer la vitesse", CommencerMesure); Entree("Voir la notice et les nouveautés", () => OuvrirLien("https://github.com/J-Gaetan/HL-Mapper")); ImGui.EndMenu();
+                Entree("Raccourcis", Raccourcis, "F1"); Entree("Faire une scène", () => { _ligneVoulue = true; Dire("Clique sur « Nouvelle scène » dans le bandeau du bas, puis choisis des objets."); }); Entree("Voir une scène d'exemple", FaireExemple); Entree("Mesurer la vitesse", CommencerMesure); Entree("Voir la notice et les nouveautés", () => OuvrirLien("https://github.com/J-Gaetan/HL-Mapper")); ImGui.EndMenu();
             }
             if (change) { m.ARanger = true; if (!m.Solides && !m.Hitbox) m.Solides = true; }
-            var etat = a.Nom is null ? "Nouvelle carte" : $"{(a.Nom == Atelier.Brouillon ? "Brouillon" : a.Nom)} : {(a.AGarder ? "à enregistrer" : a.Etat)}"; var large = ImGui.CalcTextSize(etat).X; ImGui.SameLine(w - large - E(16)); ImGui.TextColored(Doux, etat); ImGui.EndMenuBar();
+            var etat = a.Nom is null ? "Nouvelle carte" : $"{(a.Nom == Atelier.Brouillon ? "Brouillon" : a.Nom)} : {(a.AGarder ? "à enregistrer" : a.Etat)}"; var large = ImGui.CalcTextSize(etat).X; var place = DessinerVoyant(w); ImGui.SameLine(w - large - place); ImGui.SetCursorPosY(0); ImGui.AlignTextToFramePadding(); ImGui.TextColored(Doux, etat); ImGui.EndMenuBar();
         }
         else ImGui.PopStyleVar();
         ImGui.GetWindowDrawList().AddLine(new(0, E(30) - 1), new(w, E(30) - 1), Trait); ImGui.End();
@@ -232,19 +232,17 @@ public sealed unsafe partial class Application
     {
         if (_atelier is not { } a) return; var p = _poignees; var fixe = a.Choix.Count == 0;
         Panneau("##outils", 0, E(30), w, E(46), new(E(10), E(7)), Fond2, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
-        if (BIcone("neuf", "Nouvelle carte")) Essayer(Recommencer); if (BIcone("dossier", "Ouvrir, nommer ou enregistrer sous un autre nom (Ctrl+O)")) Essayer(OuvrirProjets); if (BIcone("disquette", "Enregistrer (Ctrl+S)")) Essayer(Enregistrer); TraitVertical();
         if (BIcone("annuler", "Annuler (Ctrl+Z)", possible: a.PeutAnnuler)) Essayer(a.Annuler); if (BIcone("refaire", "Rétablir (Ctrl+Y)", possible: a.PeutRefaire)) Essayer(a.Refaire); TraitVertical();
         foreach (var (i, icone, aide) in new[] { (0, "fleche", "Sélectionner, sans poignées (V)"), (1, "deplacer", "Déplacer (1)"), (2, "tourner", "Tourner (2)"), (3, "taille", "Taille (3)") }) if (BIcone(icone, aide, p.Outil == (Outil) i)) p.Outil = (Outil) i; TraitVertical();
         var axes = p.Local ? 1 : 0; ImGui.SetCursorPosY(E(9)); if (Segment("axes", ["Global", "Local"], ref axes, E(118), 28, ["Poignées suivant les axes du monde (L pour changer)", "Poignées suivant les axes de l'objet (L pour changer)"])) Basculer(); ImGui.SameLine(0, E(6)); ImGui.SetCursorPosY(E(7));
         if (BIcone("aimant", "Aimant : avancer par pas réguliers (M)", p.Aimant)) p.Aimant = !p.Aimant; ImGui.SetCursorPosY(E(9)); ImGui.SetNextItemWidth(E(116)); if (ImGui.Combo("##pas", ref p.Pas, string.Concat(Poignees.TousLesPas.Select(x => x.Nom + "\0")))) { p.Aimant = true; _p.Pas = p.Pas; } Info("Pas de l'aimant"); ImGui.SameLine(0, E(3)); ImGui.SetCursorPosY(E(7)); TraitVertical();
-        if (BIcone("sol", "Poser au sol : descend la sélection jusqu'à ce qui est dessous (G)", possible: !fixe)) Essayer(() => AuSol(a)); if (BIcone("dessus", "Vue de dessus, plafonds coupés (O)", _dessus is not null)) VueDeDessus(); if (BIcone("pied", "Se promener à hauteur d'yeux (P)", _aPied)) Marcher(!_aPied);
-        var droite = E(32) * 4 + ImGui.CalcTextSize("Exporter").X + ImGui.CalcTextSize("Envoyer au serveur").X + E(92); var place = w - droite; bool Tient(string mot) => ImGui.GetCursorPosX() + E(52) + ImGui.CalcTextSize(mot).X + E(40) < place;
+        if (BIcone("sol", "Poser au sol : descend la sélection jusqu'à ce qui est dessous (G)", possible: !fixe)) Essayer(() => AuSol(a));
+        var droite = E(32) + ImGui.CalcTextSize("Envoyer au serveur").X + E(30); var place = w - droite; bool Tient(string mot) => ImGui.GetCursorPosX() + E(52) + ImGui.CalcTextSize(mot).X + E(40) < place;
         if (BIcone("hitbox", "Montrer tout ce qui bloque les joueurs, murs invisibles compris (H)", _moteur.Hitbox, mot: Tient("Hitbox Ajouter Scènes") ? "Hitbox" : "")) { _moteur.Hitbox = !_moteur.Hitbox; _moteur.ARanger = true; } TraitVertical();
         if (BIcone("plus", "Ajouter à la carte", mot: Tient("Ajouter Scènes") ? "Ajouter" : "")) ImGui.OpenPopup("ajouter"); if (BIcone("film", "Faire bouger, apparaître et disparaître des objets sur une ligne de temps", _ligneVoulue, mot: Tient("Scènes") ? "Scènes" : "")) BasculerScenes(a);
         if (ImGui.BeginPopup("ajouter")) { if (ImGui.MenuItem("Objet du jeu…")) Ouvrir(0, 0); if (ImGui.MenuItem("Importer un modèle ou une image…")) ImporterModele(); if (ImGui.MenuItem("Personnage…")) OuvrirVivants("personnage"); if (ImGui.MenuItem("Créature ou animal…")) OuvrirVivants("creature"); if (ImGui.MenuItem("Ennemi ou allié…")) OuvrirVivants("ennemi"); if (ImGui.MenuItem("Lumière…")) OuvrirVivants("lumiere"); if (ImGui.MenuItem("Son…")) OuvrirVivants("son"); if (ImGui.MenuItem("Effet…")) Ouvrir(0, 2); ImGui.Separator(); foreach (var x in Catalogue.Listes["autre"][0].L) if (ImGui.MenuItem(x.Nom)) CreerVif("autre", x); ImGui.EndPopup(); }
-        bool Loge(string mot) => w - ImGui.GetCursorPosX() > E(50) + ImGui.CalcTextSize(mot).X; var serre = ImGui.GetCursorPosX() > w - droite + E(4); ImGui.SetCursorPos(new(MathF.Max(ImGui.GetCursorPosX(), w - droite + E(4)), E(7)));
-        if (BIcone("archive", "Fichiers du jeu : modèles, textures, matières")) Essayer(() => OuvrirFichiers(null)); if (BIcone("retour", "Reprendre ce que tu as modifié dans Blender")) Essayer(ReprendreDeBlender); if (BIcone("reglages", "Réglages")) Essayer(OuvrirReglages); TraitVertical();
-        if (BIcone("sortie", "Vers Blender, ou en ressource Arcane MP", mot: serre ? "" : "Exporter")) Essayer(() => Exporter(null)); if (BIcone("envoi", "Envoie ta carte à ton serveur Arcane MP, qui la recharge sans déconnecter personne", mot: Loge("Envoyer au serveur") ? "Envoyer au serveur" : Loge("Envoyer") ? "Envoyer" : "", fort: true, possible: !_envoiEnCours)) Essayer(Envoyer);
+        bool Loge(string mot) => w - ImGui.GetCursorPosX() > E(50) + ImGui.CalcTextSize(mot).X; ImGui.SetCursorPos(new(MathF.Max(ImGui.GetCursorPosX(), w - droite + E(4)), E(7)));
+        if (BIcone("envoi", "Envoie ta carte à ton serveur Arcane MP, qui la recharge sans déconnecter personne", mot: Loge("Envoyer au serveur") ? "Envoyer au serveur" : Loge("Envoyer") ? "Envoyer" : "", fort: true, possible: !_envoiEnCours)) Essayer(Envoyer);
         ImGui.GetWindowDrawList().AddLine(new(0, E(76) - 1), new(w, E(76) - 1), Trait); ImGui.End();
     }
 

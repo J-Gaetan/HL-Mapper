@@ -181,7 +181,7 @@ export function creerVivants(x) {
     if (v.genre === 'ennemi') F.append(g2(choix('Camp', 'attitude', { hostile: 'Ennemi', friendly: 'Allié' }), choix('Sans trajet', 'repos', { native: 'Comme dans le jeu', wander: 'Se promène', stand: 'Monte la garde' }), nb('Vie (0 = du jeu)', 'vie', 0, 1e7, 50), nb('Revient après (s, 0 = non)', 'retour', 0, 86400)), coche('Immobile et ne combat pas', 'immobile'));
     if (v.genre === 'lumiere') {
       const avant = v.couleur, c = el('input', { type: 'color', value: avant }); c.oninput = () => { modifs.get(e.id).vif.couleur = c.value; x.lampes(); }; c.onchange = () => { modifs.get(e.id).vif.couleur = avant; ecrire('couleur', c.value); }; // un seul pas a annuler
-      F.append(g2(boite('Couleur', c), nb('Force (1 bougie, 60 réverbère)', 'force', 0, 100000, 1), nb('Portée (m)', 'portee', 0.5, 1000, 0.5, 100), v.sorte === 'spot' ? nb('Ouverture (degrés)', 'angle', 2, 160) : ''), coche('Projette des ombres (plus lourd en jeu)', 'ombres'));
+      F.append(g2(boite('Couleur', c), nb('Force (1 bougie, 60 réverbère)', 'force', 0, 100000, 1), nb('Portée (m)', 'portee', 0.5, 1000, 0.5, 100), v.sorte === 'spot' ? nb('Ouverture (degrés)', 'angle', 2, 160) : ''), coche('Projette des ombres (plus lourd)', 'ombres'));
     }
     if (v.genre === 'son') F.append(nb('On l’entend jusqu’à (m)', 'portee', 1, 1000, 1, 100), dit(`Événement du jeu : ${v.ref}. S'il tourne en boucle dans le jeu, il tourne en boucle ici ; sinon il se joue quand un joueur arrive.`));
     if (v.genre === 'effet') F.append(nb('Visible jusqu’à (m)', 'portee', 5, 1500, 5, 100), dit(v.ref));

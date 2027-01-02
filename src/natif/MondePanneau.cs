@@ -18,10 +18,10 @@ public sealed unsafe partial class Application
         if (_cartes.Length > 1) { ImGui.SetNextItemWidth(-1); if (ImGui.BeginCombo("##carte", c.Carte == "Overland" ? "Monde ouvert" : Propre(c.Carte))) { foreach (var n in _cartes) if (ImGui.Selectable(n == "Overland" ? "Monde ouvert" : Propre(n), n == c.Carte)) AllerSurCarte(n); ImGui.EndCombo(); } }
         if (_viserRecherche) { ImGui.SetKeyboardFocusHere(); _viserRecherche = false; } ImGui.SetNextItemWidth(-1); var entree = ImGui.InputTextWithHint("##recherche", "Chercher un lieu, ou x, y, z", ref _recherche, 100, ImGuiInputTextFlags.EnterReturnsTrue);
         var nombres = Regex.Matches(_recherche, @"-?\d+(\.\d+)?"); var coord = nombres.Count >= 2 && !Regex.IsMatch(_recherche, "[a-zA-Z]{3}"); if (coord && (Bout("Aller à ces coordonnées", new(-1, 0)) || entree)) AllerPoint([.. nombres.Select(m => double.Parse(m.Value, CultureInfo.InvariantCulture))]);
-        var mots = coord ? [] : _recherche.Split(' ', StringSplitOptions.RemoveEmptyEntries); ImGui.BeginChild("##liste"); ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(E(4), E(1))); var vus = 0;
+        var mots = coord ? [] : _recherche.Split(' ', StringSplitOptions.RemoveEmptyEntries); var cherches = coord ? [] : Mots.Couper(_recherche, true); ImGui.BeginChild("##liste"); ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(E(4), E(1))); var vus = 0;
         foreach (var famille in Familles)
         {
-            var l = _endroits.Where(e => e.Carte == c.Carte && e.Famille == famille && (mots.Length > 0 || !e.Dedans || e.Grotte) && mots.All(m => e.Nom.Contains(m, StringComparison.OrdinalIgnoreCase) || Repertoire.NomCourt(e.Chemin).Contains(m, StringComparison.OrdinalIgnoreCase))).ToList(); if (l.Count == 0) continue; vus += l.Count;
+            var l = _endroits.Where(e => e.Carte == c.Carte && e.Famille == famille && (mots.Length > 0 || !e.Dedans || e.Grotte) && mots.All(m => e.Nom.Contains(m, StringComparison.OrdinalIgnoreCase) || Repertoire.NomCourt(e.Chemin).Contains(m, StringComparison.OrdinalIgnoreCase)) || mots.Length > 0 && e.Carte == c.Carte && e.Famille == famille && cherches.All(m => m.Va(Repertoire.NomCourt(e.Chemin)))).ToList(); if (l.Count == 0) continue; vus += l.Count;
             ImGui.PushFont(_panneaux.Gras); var ouvert = ImGui.CollapsingHeader($"{famille} ({l.Count})###{famille}", mots.Length > 0 || famille == "Poudlard" || c.Carte != "Overland" ? ImGuiTreeNodeFlags.DefaultOpen : 0); ImGui.PopFont(); if (!ouvert) continue;
             Parcourir(l.Count, E(26), i =>
             {

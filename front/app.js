@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
-import { $, el, api, avis, essayer, lire, retenir, deballer, lireHabits, ecrireHabits, materiauxDe, matiereDuMorceau, nomDe, foisDe, avecFois, nombre, pluriel, O, versScene, versJeu, matrice, depuisMatrice, angles, quaternion } from './commun.js';
+import { creerVoyant } from './voyant.js';
+import { $, el, api, avis, essayer, chercheur, apprendreMots, lire, retenir, deballer, lireHabits, ecrireHabits, materiauxDe, matiereDuMorceau, nomDe, foisDe, avecFois, nombre, pluriel, O, versScene, versJeu, matrice, depuisMatrice, angles, quaternion } from './commun.js';
 import * as M from './matieres.js';
 import { imagesDuSol, matiereSol, matieresSol, menageSol, preparerSol } from './sol.js';
 import { abandonner, annoncer, demander, enAttente, plusTard, quandActif } from './flux.js';
@@ -717,7 +718,7 @@ const neuf = () => 'n' + Math.random().toString(36).slice(2, 10) + Math.random()
 function ajouter(liste) { // liste de fiches sans identifiant
   const cree = liste.map((e) => ({ ...copie(e), id: neuf(), cle: null, t0: null, masque: false, partiel: undefined, verrou: undefined, pieces: e.pieces?.map((p) => ({ ...p, t0: undefined })) }));
   modifier(cree.map((e) => e.id), () => { for (const e of cree) modifs.set(e.id, e); });
-  choisir(cree.map((e) => e.id));
+  choisir(cree.map((e) => e.id)); return cree.map((e) => e.id);
 }
 let presse = [];
 function copier() { presse = choix.filter(mobile).map((id) => copie(fiche(id))); if (presse.length) avis(`${pluriel(presse.length, 'objet')} copié${presse.length > 1 ? 's' : ''}`); }
@@ -750,7 +751,7 @@ let champs = [];
 function valeurs() {
   if (choix.length !== 1 || !champs.length) return;
   const e = fiche(choix[0]), v = [...e.t.slice(0, 3), ...angles(e.t), ...e.t.slice(7)];
-  champs.forEach((c, i) => { if (document.activeElement !== c) c.value = +v[i].toFixed(i < 6 ? 2 : 4); });
+  champs.forEach((c, i) => { if (document.activeElement !== c) c.value = +v[i].toFixed(i < 6 ? 2 : 4); }); direMesure(e);
 }
 const AXES3 = { X: 'var(--ax)', Y: 'var(--ay)', Z: 'var(--az)', Pitch: 'var(--ay)', Yaw: 'var(--az)', Roll: 'var(--ax)' };
 function inspecteur() {
@@ -779,7 +780,12 @@ function inspecteur() {
 
   if (choix.length > 1) { prendreLarge(); return; }
 
-  const e = premiere;
+  const e = premiere, noms = e.vif ? ['Réglages', 'Place'] : ['Place', 'Matières', 'Jeu'], regles = e.vif ? [] : [false, rhabille(e), !!(e.plus || e.porte || e.verrou)], sorte = e.vif ? 'vif' : 'objet';
+  const T = el('div', { className: 'onglets fiche', role: 'tablist' }, ...noms.map((t, i) => { const b = el('button', { role: 'tab', textContent: t, className: regles[i] ? 'regle' : '', ariaSelected: i === ongletsFiche[sorte], onclick: () => { ongletsFiche[sorte] = i; inspecteur(); } }); return b; }));
+  D.append(T); const vue = noms[ongletsFiche[sorte]];
+  if (vue === 'Réglages') { if (tousMobiles) viv.inspecteur(D, e); valeurs(); return; }
+  if (vue === 'Matières') { if (e.modele || e.pieces?.length) matieresDe(D, e); return; }
+  if (vue === 'Jeu') { reglagesDeJeu(D, e, tousMobiles); return; }
   if (tousMobiles) {
     const g3 = (titre, noms, dep) => {
       const g = el('div', { className: 'g3' });
@@ -788,24 +794,52 @@ function inspecteur() {
     };
     D.append(g3('Position du jeu (cm)', ['X', 'Y', 'Z'], 0), g3('Rotation (degrés)', ['Pitch', 'Yaw', 'Roll'], 3));
     if (!['lumiere', 'son', 'texte', 'point'].includes(e.vif?.genre)) D.append(g3(['zone', 'mur'].includes(e.vif?.genre) ? 'Dimensions (m)' : 'Taille', ['X', 'Y', 'Z'], 6));
-    if (e.vif) viv.inspecteur(D, e);
+    if (!e.vif) dimensions(D, e);
     const col = el('input', { type: 'checkbox', checked: e.collision });
     col.onchange = () => editer((f) => { f.collision = col.checked; });
     if (!e.vif) D.append(el('label', { className: 'c', title: 'Décoché, les joueurs passent au travers' }, col, el('span', { textContent: 'Solide (bloque les joueurs)' })));
-    if (portes.ressemble(e)) D.append(...portes.inspecteur(e));
     if (modifs.has(e.id)) { const c = el('input', { value: e.couche, maxLength: 40 }); c.onchange = () => editer((f) => { f.couche = c.value.trim() || 'Base'; }); D.append(el('label', {}, el('span', { textContent: 'Couche' }), c)); }
-    if (!e.vif && !portes.aSaPlace(e)) D.append(enPlus(e));
   }
   const info = (t, v) => v && D.append(el('div', { className: 'bloc' }, el('span', { textContent: t }), el('p', { className: 'petit', textContent: v })));
   if (e.vif) { prendreLarge(); D.append(rang(bouton('Copier la position', () => copierTexte(e.t.slice(0, 3).map((v) => v.toFixed(1)).join(', '))))); valeurs(); return; }
   prendreLarge();
   const principal = e.modele || e.pieces?.[0]?.modele;
   if (principal) D.append(rang(bouton('Où ailleurs ?', () => ouTrouver(principal), 'Tous les endroits du monde où ce modèle est posé'), bouton('Fichier', () => fichiers.ouvrir(principal), "Ouvrir dans l'explorateur"), bouton('Copier la position', () => copierTexte(e.t.slice(0, 3).map((v) => v.toFixed(1)).join(', ')))));
-  if (e.modele || e.pieces?.length) matieresDe(D, e);
   info('Modèle', e.modele || e.pieces?.map((p) => nomDe(p.modele)).join(', ')); info('Niveau (IMAP)', niveaux.get(e.n)?.nom); info('Type', e.classe); info('Identifiant', e.cle);
   valeurs();
 }
-let plusOuvert = false;
+const ongletsFiche = { objet: 0, vif: 0 };
+const rhabille = (e) => (e.modele ? (e.habits ?? '') !== (e.habits0 ?? (e.cle ? e.habits ?? '' : '')) : !!e.pieces?.some((p) => p.habits0 !== undefined && p.habits0 !== p.habits));
+function reglagesDeJeu(D, e, libre) {
+  const dit = (t) => D.append(el('p', { className: 'petit', textContent: t }));
+  if (!libre) { dit('Ce morceau de décor ne se règle pas : il reste comme dans le jeu.'); return; }
+  if (portes.ressemble(e)) D.append(...portes.inspecteur(e));
+  if (portes.aSaPlace(e)) { dit("Cet objet est à sa place d'origine : il se comporte comme dans le jeu. Déplace-le, tourne-le ou duplique-le, et tu pourras lui donner une invite, un effet, un son, ou en faire une porte."); return; }
+  D.append(enPlus(e));
+}
+const metres = (v) => (v >= 100 ? `${v.toFixed(0)} m` : v >= 1 ? `${v.toFixed(2)} m` : `${+(v * 100).toFixed(1)} cm`).replace('.', ',');
+let mesure = null;
+/** Largeur, profondeur et hauteur en metres. Elles se tapent aussi : plus simple que de chercher la bonne echelle. */
+function dimensions(D, e) {
+  const B = el('div', { className: 'bloc' }); D.append(B); mesure = null;
+  if (!e.modele) { const b = boiteDe([e.id]); if (b.isEmpty()) { B.remove(); return; } const t = b.getSize(new THREE.Vector3()); B.append(el('span', { textContent: 'Dimensions' }), el('p', { className: 'petit', textContent: `${metres(t.x)} x ${metres(t.z)} au sol, ${metres(t.y)} de haut` })); return; }
+  forme(e.modele, 0).then((f) => {
+    if (!B.isConnected || !f.geo) return; const t = f.boite.getSize(new THREE.Vector3()), brut = [t.x, t.z, t.y], g = el('div', { className: 'g3' }), dit = el('div', { className: 'bloc', hidden: true }); // jeu : X, Y, hauteur ; scene : X, hauteur, Y
+    const cases = ['Largeur (X)', 'Profondeur (Y)', 'Hauteur (Z)'].map((nom, k) => {
+      const c = el('input', { type: 'number', step: 'any', min: 0, ariaLabel: nom, title: nom }), a = el('span', { className: 'axe' }, c); a.style.setProperty('--c', AXES3['XYZ'[k]]); g.append(a);
+      c.onchange = () => { const v = parseFloat(c.value), ici = brut[k] * Math.abs(fiche(e.id).t[7 + k]), n = fiche(e.id).t[7 + k] * v / ici; if (!(v > 0) || !(ici > 1e-6) || Math.abs(n) < 0.001 || Math.abs(n) > 1000) { c.blur(); valeurs(); return; } editer((x) => { x.t = [...x.t]; x.t[7 + k] = n; }); }; return c;
+    });
+    B.append(el('span', { textContent: 'Dimensions (m)' }), g, dit); mesure = { id: e.id, brut, cases, dit }; valeurs();
+  }).catch(() => {});
+}
+function direMesure(e) {
+  if (mesure?.id !== e.id || !mesure.dit.isConnected) return; const { brut, cases, dit } = mesure, ech = e.t.slice(7).map(Math.abs), v = brut.map((x, k) => x * ech[k]);
+  cases.forEach((c, k) => { if (document.activeElement !== c) c.value = +v[k].toFixed(2); });
+  const grand = Math.max(...v), echelle = Math.max(...ech), petite = Math.min(...ech), aMoi = /^\/Perso\//i.test(e.modele) && !importes.liste().some((l) => l.image && l.chemin.toLowerCase() === e.modele.toLowerCase()), l = [];
+  if (grand > 150 && (echelle > 3 || aMoi)) l.push(`Immense : ${metres(grand)}. Un joueur mesure environ 1,80 m.`); else if (grand < 0.03 && (petite < 0.3 || aMoi)) l.push(`Minuscule : ${metres(grand)}. On ne le verra presque pas en jeu.`);
+  if (aMoi && (echelle >= 20 || petite <= 0.05)) l.push(`Son modèle sort de Blender à la mauvaise taille (${metres(Math.max(...brut))}). Dans Blender : Ctrl+A > Échelle, règle sa vraie taille, puis réimporte-le.`);
+  dit.hidden = !l.length; if (l.length) dit.replaceChildren(el('p', { className: 'petit alertetaille', textContent: l.join(' ') }), el('div', { className: 'rang' }, el('button', { textContent: `Remettre à ${metres(Math.max(...brut))}`, title: "La taille du modèle, à l'échelle 1", onclick: () => editer((x) => { x.t = [...x.t.slice(0, 7), ...x.t.slice(7).map(Math.sign)]; }) })));
+}
 /** Reglages de jeu d'un objet que la ressource place elle-meme. */
 function enPlus(e) {
   const p = e.plus ?? {}, ecrire = (k, v) => editer((f) => { const n = { ...f.plus }; if (v === '' || v === null || v === false) delete n[k]; else n[k] = v; if (Object.keys(n).length) f.plus = n; else delete f.plus; });
@@ -814,24 +848,23 @@ function enPlus(e) {
   const nb = (t, k, min, max, vide) => { const c = el('input', { type: 'number', min, max, value: p[k] ?? '', placeholder: vide }); c.onchange = () => { const v = parseFloat(c.value); ecrire(k, Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : ''); }; return boite(t, c); };
   const chemin = { pattern: '/[A-Za-z0-9_]+(/[^/.\\s]+)+\\.[^/.\\s]+', title: 'Il faut le chemin complet, /Game/…/Nom.Nom : le bouton « Copier son chemin » de la bibliothèque le donne.', placeholder: 'aucun' };
   const phys = el('input', { type: 'checkbox', checked: !!p.physique }); phys.onchange = () => ecrire('physique', phys.checked);
-  const D = el('details', { className: 'plus', open: plusOuvert }, el('summary', { textContent: 'Plus' }), el('div', {},
-    portes.ressemble(e) ? '' : el('div', { className: 'bloc' }, ...portes.inspecteur(e)),
+  return el('div', { className: 'plus' },
     e.modele ? el('label', { className: 'c', title: 'Il tombe, roule, et les joueurs peuvent le pousser ou le lancer' }, phys, el('span', { textContent: 'Libre : tombe et se pousse' })) : '',
     texte('Invite affichée de près', 'invite', { maxLength: 80, placeholder: 'aucune' }, "Une ligne au-dessus de l'objet, visible à moins de 2,50 m. Ce qui se passe ensuite est à écrire dans tes scripts."),
     el('div', { className: 'g2' }, nb('Visible jusqu’à (m)', 'vu', 1, 2000, 'toujours'), nb('Chargé jusqu’à (m)', 'charge', 5, 2000, '500')),
     texte('Effet attaché', 'effet', chemin), texte('Son en continu', 'son', { pattern: '[A-Za-z0-9_]{1,128}', title: "Le nom d'un son du jeu, comme dans l'onglet Vivants.", placeholder: 'aucun' }), /^SK_/.test(nomDe(e.modele || '')) ? texte('Animation', 'animation', chemin) : '',
-    nb('Monde virtuel', 'monde', 0, 65535, '0, celui de tous')));
-  D.ontoggle = () => { plusOuvert = D.open; }; return D;
+    nb('Monde virtuel', 'monde', 0, 65535, '0, celui de tous'),
+    portes.ressemble(e) ? '' : el('div', { className: 'bloc' }, ...portes.inspecteur(e)));
 }
 /** Matieres de l'objet choisi, emplacement par emplacement, avec de quoi en changer. Un objet compose se regle partie par partie ; celles qui se ressemblent vont ensemble. */
 let partie = { id: null, m: -1 };
 function matieresDe(D, e) {
   const B = el('div', { className: 'bloc' }); D.append(B); const parties = new Map();
   for (const m of morceauxDe(e)) if (m.g !== 'aides') { const k = `${m.modele}|${m.habits}`; if (parties.has(k)) parties.get(k).l.push(m.morceau); else parties.set(k, { modele: m.modele, habits: m.habits, l: [m.morceau] }); }
-  const tous = [...parties.values()]; if (!tous.length) { B.remove(); return; }
+  const tous = [...parties.values()]; const rien = () => B.replaceChildren(el('p', { className: 'petit', textContent: 'Aucune matière à changer sur cet objet.' })); if (!tous.length) { rien(); return; }
   const titre = (p) => nomDe(p.modele).replace(/^(SM|SK)_/i, '').replace(/_/g, ' ') + (p.l.length > 1 ? ` (${p.l.length})` : '');
   const remplir = () => {
-    const p = (partie.id === e.id && tous.find((x) => x.l.includes(partie.m))) || tous[0]; B.replaceChildren(el('span', { textContent: 'Matières' }));
+    const p = (partie.id === e.id && tous.find((x) => x.l.includes(partie.m))) || tous[0]; B.replaceChildren();
     if (tous.length > 1) { const S = el('select', { ariaLabel: 'Partie de l’objet' }, ...tous.map((x, k) => el('option', { value: k, textContent: titre(x) }))); S.value = tous.indexOf(p); S.onchange = () => { partie = { id: e.id, m: tous[S.value].l[0] }; remplir(); }; B.append(S); }
     forme(p.modele, 0).then((f) => {
       const h = lireHabits(p.habits), vus = new Set(); if (!B.isConnected) return;
@@ -844,8 +877,8 @@ function matieresDe(D, e) {
         if (importes.estImage(m)) { const n = el('input', { type: 'number', min: 0.05, max: 100, step: 0.05, value: foisDe(m), ariaLabel: 'Répétitions de l’image' }); n.onchange = () => { if (n.valueAsNumber > 0) mettre(avecFois(m, n.valueAsNumber)); }; l.append(el('label', { className: 'fois', title: "Combien de fois l'image se répète sur l'objet" }, 'Répétée', n, 'fois')); }
         B.append(l); if (m) visionneuse.vignetteMatiere(m, c, () => c.isConnected);
       }
-      if (!vus.size && tous.length === 1) B.remove();
-    }).catch(() => { if (tous.length === 1) B.remove(); });
+      if (!vus.size && tous.length === 1) rien();
+    }).catch(() => { if (tous.length === 1) rien(); });
   };
   remplir();
 }
@@ -856,7 +889,7 @@ function habillerObjet(id, morceaux, i, chemin) {
 function choisirMatiere(s, actuelle, poserLa) {
   const mettre = essayer(async (c) => { const de = estAMoi(actuelle) ? actuelle : s.m; if (estAMoi(c) && de) await M.assurer([de.split('#')[0]]); const d = de && M.decrite(de); poserLa(estAMoi(c) ? avecFois(c, d?.monde ? 1 : d?.echelle ?? 1) : c); }); // ton image se repete comme celle qu'elle remplace
   const garderImage = essayer(async () => { const r = await api('matiere-image?c=' + encodeURIComponent(actuelle), null, true), a = el('a', { href: URL.createObjectURL(new Blob([r.octets], { type: 'image/png' })), download: nomDe(actuelle).replace(/^MI?_/i, '').replace(/[^\p{L}\p{N}_ -]+/gu, '_') + '.png' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); });
-  const q = el('input', { placeholder: 'Ou une matière du jeu, ex. wood, stone, gold', ariaLabel: 'Chercher une matière' }), L = el('div', { className: 'liste cases haute' }), n = el('p', { className: 'petit' }); let jeton = 0;
+  const q = el('input', { placeholder: 'Ou une matière du jeu, ex. bois, pierre, or', ariaLabel: 'Chercher une matière' }), L = el('div', { className: 'liste cases haute' }), n = el('p', { className: 'petit' }); let jeton = 0;
   const lire2 = essayer(async () => { const j = ++jeton, r = await api('recherche?genre=matieres&q=' + encodeURIComponent(q.value)); if (j !== jeton) return; n.textContent = pluriel(r.total, "matière"); grille(L, r.modeles, (c) => { $('d').close(); mettre(c); }, visionneuse.vignetteMatiere); });
   let p; q.oninput = () => { clearTimeout(p); p = setTimeout(lire2, 250); };
   q.onkeydown = (ev) => { if (ev.key === 'Enter') ev.preventDefault(); };
@@ -969,8 +1002,8 @@ function famille(l) {
   if (/\/Levels\/Overland\//.test(l.chemin)) return 'Environs'; return 'Autres';
 }
 function listerLieux() {
-  const q = $('qlieu').value.toLowerCase().split(/\s+/).filter(Boolean), L = $('lieux'); L.textContent = '';
-  const vus = lieux.filter((l) => l.carte === carte && q.every((m) => l.nom.toLowerCase().includes(m) || propre(l.nom).toLowerCase().includes(m) || propre(l.lieu).toLowerCase().includes(m)));
+  const q = $('qlieu').value.toLowerCase().split(/\s+/).filter(Boolean), francais = chercheur($('qlieu').value, true), L = $('lieux'); L.textContent = '';
+  const vus = lieux.filter((l) => l.carte === carte && q.every((m) => l.nom.toLowerCase().includes(m) || propre(l.nom).toLowerCase().includes(m) || propre(l.lieu).toLowerCase().includes(m)) || l.carte === carte && q.length && francais(l.nom));
   const par = Map.groupBy(vus, famille);
   for (const f of ['Poudlard', 'Pré-au-Lard', 'Environs', 'Autres']) {
     const g = par.get(f); if (!g) continue;
@@ -1056,14 +1089,14 @@ let favoris = []; try { favoris = JSON.parse(lire('atelier-favoris', '[]')); } c
 for (const [g, t] of SORTES) { const b = el('button', { type: 'button', textContent: t, onclick: () => montrerSorte(g) }); b.dataset.g = g; $('sortes').append(b); }
 function montrerSorte(g) {
   $('genreobjet').value = g; for (const b of $('sortes').children) { b.classList.toggle('actif', b.dataset.g === g); b.setAttribute('aria-pressed', b.dataset.g === g); }
-  $('seulposes').hidden = g !== ''; $('qobjet').placeholder = { '': 'Chercher un modèle, ex. barrel, door', vivants: 'Chercher, ex. hippogriff', effets: 'Chercher un effet, ex. smoke', kits: 'Chercher un kit', favoris: 'Chercher dans tes favoris', perso: 'Chercher dans tes modèles' }[g]; $('importer').hidden = g !== 'perso';
+  $('seulposes').hidden = g !== ''; $('qobjet').placeholder = { '': 'Chercher un modèle, ex. tonneau, porte', vivants: 'Chercher, ex. hippogriffe', effets: 'Chercher un effet, ex. fumée', kits: 'Chercher un kit', favoris: 'Chercher dans tes favoris', perso: 'Chercher dans tes modèles' }[g]; $('importer').hidden = g !== 'perso';
   chercher();
 }
 const chercher = essayer(async () => {
   const n = ++demande, genre = $('genreobjet').value, mots = $('qobjet').value.toLowerCase().split(/\s+/).filter(Boolean);
   if (genre === 'kits') { $('objets').className = 'liste cases'; await kits.montrer(); return; }
   let r; const miens = genre === 'perso' || (genre === '' && mots.length && !$('poses').checked) ? (await importes.lister()).filter((m) => mots.every((k) => `${m.nom} ${nomDe(m.chemin)}`.toLowerCase().includes(k))).map((m) => m.chemin) : []; if (n !== demande) return;
-  if (genre === 'perso') r = { total: miens.length, modeles: miens }; else if (genre === 'favoris') { const l = favoris.filter((c) => mots.every((m) => c.toLowerCase().includes(m))); r = { total: l.length, modeles: l }; } else for (;;) {
+  if (genre === 'perso') r = { total: miens.length, modeles: miens }; else if (genre === 'favoris') { const l = favoris.filter(chercheur($('qobjet').value)); r = { total: l.length, modeles: l }; } else for (;;) {
     r = await api(`recherche?genre=${genre}&poses=${genre === '' && $('poses').checked ? 1 : 0}&q=` + encodeURIComponent($('qobjet').value)); if (n !== demande) return;
     if (r.pret !== false) break;
     $('nobjets').textContent = 'Relevé de ce que le jeu place, quelques secondes la première fois…'; await new Promise((x) => setTimeout(x, 500)); if (n !== demande) return;
@@ -1158,7 +1191,7 @@ const confirmer = (texte, oui) => new Promise((r) => {
   const f = fenetre(el('p', { style: 'margin:0', textContent: texte }), rangee(el('button', { className: 'fort', textContent: oui }), fermer('Annuler')));
   f.onsubmit = () => { ok = true; }; $('d').addEventListener('close', () => r(ok), { once: true });
 });
-$('projet').onclick = essayer(async () => {
+const ouvrirProjets = essayer(async () => {
   if (aGarder) await garder();
   const l = await api('projets'), sansNom = !projet || projet === BROUILLON, n = el('input', { value: sansNom ? '' : projet, placeholder: 'ma-map', pattern: '[a-z0-9][a-z0-9_\\-]{0,39}', required: true, title: 'Minuscules, chiffres, - et _' });
   const liste = el('div', { className: 'bloc' }, ...l.map((p) => { const b = el('button', { type: 'button', className: 'ligne' }, el('span', { textContent: titreDe(p.nom) }), el('small', { textContent: p.nom === projet ? 'ouvert' : p.date })); b.onclick = () => { $('d').close(); ouvrir(p.nom); }; return b; }));
@@ -1210,7 +1243,7 @@ const ouvrir = essayer(async (nom) => {
   rafraichir(true); $('etatprojet').textContent = `${titreDe(nom)} : ouvert`;
 });
 let etat = {};
-$('reglages').onclick = () => {
+const ouvrirReglages = () => {
   const murs = el('input', { type: 'checkbox', checked: !etat.garderMurs }), d = etat.distant, ch = (v, o = {}) => el('input', { value: v ?? '', spellcheck: false, autocomplete: 'off', ...o }), lab = (t, c, titre) => el('label', { title: titre || '' }, el('span', { textContent: t }), c);
   const a = ch(etat.ressources, { placeholder: 'C:\\ArcaneMP\\resources' }), b = ch(etat.compte), hote = ch(d?.adresse, { placeholder: '51.75.10.20' }), port = ch(d?.port ?? 22, { type: 'number', min: 1, max: 65535 }), qui = ch(d?.utilisateur, { placeholder: 'root' }), ou = ch(d?.dossier, { placeholder: '/home/arcane/server/resources' }), ue = ch(etat.unreal, { placeholder: 'Pas trouvé sur ce PC. Facultatif.', title: 'Lui seul sait mettre un .glb au format du jeu. Inutile si tu ne poses que des objets du jeu.' });
   const choix = (v, t) => el('label', { className: 'c' }, el('input', { type: 'radio', name: 'lieu', value: v, checked: v === (d ? 'loin' : 'ici') }), el('span', { textContent: t }));
@@ -1264,7 +1297,6 @@ function exporter(quoi) {
     try { if (v === 'arcane') await versArcane(nom.value); else await versBlender(nom.value, q === 'selection' ? choix : q === 'affiche' ? affiches : [...modifs.keys()], f.elements, v === 'separes'); } catch (e) { console.error(e); etape.textContent = ''; avis(e.message, true); go.disabled = false; } finally { clearInterval(suivi); }
   };
 }
-$('exporter').onclick = () => exporter();
 
 async function versBlender(nom, ids, o, separes) {
   const objets = elements(ids);
@@ -1292,7 +1324,7 @@ async function suivre(nom, envoi, ligne, murs) {
 }
 /** Un seul bouton : exporte avec les derniers reglages, et le serveur recharge la carte tout seul. */
 const envoyer = essayer(async () => {
-  if (!etat.ressources && !etat.distant) { fenetre(el('h2', { textContent: 'Où est ton serveur ?' }), el('p', { style: 'margin:0', textContent: "Indique dans les Réglages où se trouve ton serveur Arcane MP : un dossier de ce PC, ou une autre machine en SFTP. Ensuite, ce bouton y enverra ta carte en un clic, et le serveur la rechargera tout seul." }), rangee(el('button', { type: 'button', className: 'fort', textContent: 'Ouvrir les Réglages', onclick: () => { $('d').close(); $('reglages').click(); } }), fermer('Plus tard'))); return; }
+  if (!etat.ressources && !etat.distant) { fenetre(el('h2', { textContent: 'Où est ton serveur ?' }), el('p', { style: 'margin:0', textContent: "Indique dans les Réglages où se trouve ton serveur Arcane MP : un dossier de ce PC, ou une autre machine en SFTP. Ensuite, ce bouton y enverra ta carte en un clic, et le serveur la rechargera tout seul." }), rangee(el('button', { type: 'button', className: 'fort', textContent: 'Ouvrir les Réglages', onclick: () => { $('d').close(); ouvrirReglages(); } }), fermer('Plus tard'))); return; }
   if (!sc.base.size && !sc.liste.length) throw new Error("Rien à envoyer : tu n'as encore rien changé.");
   if (!projet || projet === BROUILLON) { exporter('projet'); return; } // il lui faut un nom
   await versArcane(projet, true);
@@ -1309,7 +1341,7 @@ async function versArcane(nom, discret, sansModeles) {
   const battantes = await portes.pourArcane(l, renvois);
   const r = await api('exporter', { nom, carte, cacher: [...l.filter((e) => e.cle).map((e) => e.cle), ...s.cacher], objets, vivants, scenes: s.scenes, portes: battantes, verrous, sansModeles });
   if (r.aConvertir) { importes.aConvertir(r, (sans) => { if (projet === nom) essayer(() => versArcane(nom, discret, sans))(); else avis(`Modèles de « ${nom} » convertis. Rouvre cette carte pour l'envoyer.`); }); return; }
-  retenir('atelier-envoi', nom);
+  retenir('atelier-envoi', nom); voyant.voir();
   if (etat.relais) { avis('Carte déposée dans ton dossier. Ce dossier n’est pas celui d’un serveur : à toi de la faire suivre.'); if (discret) return; }
   else if (discret && r.surServeur && !r.programmes && !r.paquets && !r.invisibles) { suivre(nom, r.envoi, null, r.murs); return; }
   const suivi = el('p', { className: 'petit', role: 'status' });
@@ -1320,7 +1352,7 @@ async function versArcane(nom, discret, sansModeles) {
 }
 
 /** Applique ce que l'addon Blender a renvoye. */
-$('reprendre').onclick = essayer(async () => {
+const reprendreBlender = essayer(async () => {
   const l = await api('retours');
   if (!l.length) { fenetre(el('h2', { textContent: 'Reprendre de Blender' }), el('p', { style: 'margin:0', textContent: "Aucun retour pour le moment. Dans Blender, panneau HL Map (touche N) : « Renvoyer à l'Atelier »." }), fermer()); return; }
   fenetre(el('h2', { textContent: 'Reprendre de Blender' }), el('div', { className: 'bloc' }, ...l.map((r) => { const b = el('button', { type: 'button', className: 'ligne' }, el('span', { textContent: r.nom }), el('small', { textContent: r.date })); b.onclick = () => { $('d').close(); reprendre(r.nom); }; return b; })), fermer());
@@ -1351,7 +1383,7 @@ function raccourcis() {
     bloc('Modifier', [['V 1 2 3', 'sélectionner, déplacer, tourner, taille'], ['L', 'poignées en global ou en local'], ['M', 'aimant'], ['G', 'poser au sol'], ['Maj + glisser une flèche', 'déplacer une copie'], ['Suppr', 'masquer ou supprimer'], ['Ctrl+D', 'dupliquer'], ['Ctrl+C / X / V', 'copier, couper, coller'], ['Ctrl+Z / Y', 'annuler, rétablir'], ['Ctrl+O / S', 'ouvrir, enregistrer']]),
     bloc('Scènes et trajets', [['Espace', 'lire ou arrêter la scène'], ['Entrée', 'finir un trajet']]), fermer());
 }
-const enregistrer = () => (projet && projet !== BROUILLON ? garder().then(() => avis(`« ${projet} » enregistré.`)) : $('projet').click());
+const enregistrer = () => (projet && projet !== BROUILLON ? garder().then(() => avis(`« ${projet} » enregistré.`)) : ouvrirProjets());
 const onglet = (p, f) => { document.querySelector(`[data-p=${p}]`).click(); f?.(); };
 const vivant = (g) => onglet('vivants', () => { $('genrevif').value = g; $('genrevif').onchange(); $('qvif').focus(); });
 const allerA = () => {
@@ -1364,8 +1396,8 @@ const menuAjouter = () => [{ t: 'Objet du jeu…', f: () => onglet('objets', () 
   { t: 'Personnage…', f: () => vivant('personnage') }, { t: 'Créature ou animal…', f: () => vivant('creature') }, { t: 'Ennemi ou allié…', f: () => vivant('ennemi') }, null,
   { t: 'Lumière…', f: () => vivant('lumiere') }, { t: 'Son…', f: () => vivant('son') }, null, { t: 'Texte flottant', f: () => viv.creer('autre', { id: 'texte', nom: 'Texte flottant' }) }, { t: 'Zone', f: () => viv.creer('autre', { id: 'zone-boite', nom: 'Zone carrée' }) }, { t: 'Mur invisible', f: () => viv.creer('autre', { id: 'mur', nom: 'Mur invisible' }) }, { t: 'Point nommé', f: () => viv.creer('autre', { id: 'point', nom: 'Point nommé' }) }];
 creerMenus({
-  fichier: () => [{ t: 'Nouvelle carte', f: () => recommencer() }, { t: 'Ouvrir…', k: 'Ctrl+O', f: () => $('projet').click() }, { t: 'Enregistrer', k: 'Ctrl+S', f: enregistrer }, { t: 'Versions précédentes…', f: () => versions(), off: !projet }, null,
-    { t: 'Envoyer au serveur', f: () => envoyer() }, { t: 'Exporter…', f: () => exporter() }, null, { t: 'Importer un modèle ou une image…', f: () => importes.ouvrir() }, { t: 'Reprendre de Blender…', f: () => $('reprendre').click() }, null, { t: 'Fichiers du jeu…', f: () => fichiers.ouvrir() }, { t: 'Réglages…', f: () => $('reglages').click() }],
+  fichier: () => [{ t: 'Nouvelle carte', f: () => recommencer() }, { t: 'Ouvrir…', k: 'Ctrl+O', f: ouvrirProjets }, { t: 'Enregistrer', k: 'Ctrl+S', f: enregistrer }, { t: 'Versions précédentes…', f: () => versions(), off: !projet }, null,
+    { t: 'Envoyer au serveur', f: () => envoyer() }, { t: 'Où en est mon serveur…', f: () => voyant.ouvrir() }, null, { t: 'Exporter vers Blender…', f: () => exporter() }, { t: 'Reprendre de Blender…', f: () => reprendreBlender() }, { t: 'Importer un modèle ou une image…', f: () => importes.ouvrir() }, null, { t: 'Fichiers du jeu…', f: () => fichiers.ouvrir() }, { t: 'Réglages…', f: () => ouvrirReglages() }],
   edition: () => { const rien = !choix.length, fixe = rien || !choix.every(mobile); return [{ t: 'Annuler', k: 'Ctrl+Z', f: annuler, off: !passe.length }, { t: 'Rétablir', k: 'Ctrl+Y', f: refaire, off: !futur.length }, null, { t: 'Couper', k: 'Ctrl+X', f: () => { copier(); supprimer(); }, off: fixe }, { t: 'Copier', k: 'Ctrl+C', f: copier, off: fixe }, { t: 'Coller', k: 'Ctrl+V', f: coller, off: !presse.length }, { t: 'Dupliquer', k: 'Ctrl+D', f: dupliquer, off: fixe }, { t: 'Masquer ou supprimer', k: 'Suppr', f: supprimer, off: rien }, null,
     { t: 'Poser au sol', k: 'G', f: poserAuSol, off: fixe }, { t: 'Remplacer par…', f: debuterRemplacement, off: fixe || choix.some((id) => modifs.get(id)?.vif) }, { t: 'Enregistrer comme kit…', f: () => kits.enregistrer(choix), off: fixe }, null,
     { t: 'Poignées en global', f: () => regler('world'), on: axes === 'world' }, { t: 'Poignées en local', f: () => regler('local'), on: axes === 'local' }, { t: 'Aimant', k: 'M', f: () => aimanter(), on: $('aimant').classList.contains('actif') }, null, { t: 'Ne rien sélectionner', k: 'Échap', f: () => choisir([]), off: rien }]; },
@@ -1374,7 +1406,7 @@ creerMenus({
     'Textures', ...['256', '512', '1024', '2048'].map((q) => ({ t: `${q} px`, on: $('qtex').value === q, f: () => { $('qtex').value = q; $('qtex').onchange(); } })), null, { t: 'Charger en avançant', on: $('auto').checked, f: () => $('auto').click() }, { t: 'Heure, coupe, lampes, repères…', f: () => onglet('voir') }],
   calques: () => [{ t: 'Hitbox', k: 'H', on: voir.collisions, f: montrerHitbox }, { t: 'Carte complète au loin', on: voir.monde, f: () => basculer('monde') }, { t: 'Limites des niveaux', on: voir.limites, f: () => basculer('limites') }, null, { t: 'Tous les solides', on: voir.solides, f: () => basculer('solides') }, ...FAMILLES.map(([k, t]) => ({ t, on: voir[k], f: () => basculer(k) })), null, { t: 'Niveaux chargés…', f: () => onglet('voir', () => $('niveaux').scrollIntoView()) }],
   aller: () => [{ t: 'Sur la sélection', k: 'F', f: centrer, off: !choix.length }, { t: 'À des coordonnées…', f: allerA }, { t: 'Chercher un lieu…', f: () => onglet('lieux', () => $('qlieu').focus()) }, null, ...RENDEZVOUS.map(([t, m]) => [t, lieux.find((l) => m.test(l.nom))]).filter(([, l]) => l).map(([t, l]) => ({ t, f: () => entrerOuAller(l) })), null, { t: 'Tout afficher', f: () => $('isole').lastChild.click(), off: !isole }],
-  aide: () => [{ t: 'Raccourcis', f: raccourcis }, { t: 'Faire une scène', f: () => { if ($('scenes').hidden) $('modescene').click(); avis('Sélectionne des objets, puis « Nouvelle scène » dans le bandeau du bas.'); } }, { t: "Voir la notice et les nouveautés", f: () => open('https://github.com/J-Gaetan/HL-Mapper', '_blank', 'noopener') }],
+  aide: () => [{ t: 'Raccourcis', f: raccourcis }, { t: 'Faire une scène', f: () => { if ($('scenes').hidden) $('modescene').click(); avis('Sélectionne des objets, puis « Nouvelle scène » dans le bandeau du bas.'); } }, { t: "Voir une scène d'exemple", f: () => essayer(sc.exemple)() }, { t: "Voir la notice et les nouveautés", f: () => open('https://github.com/J-Gaetan/HL-Mapper', '_blank', 'noopener') }],
 });
 const RENDEZVOUS = [['Grande Salle', /^SUB_GreatHall_INT$/i], ['Grand Escalier', /^SUB_GrandStaircase_INT$/i], ['Bibliothèque', /^SUB_Library_INT$/i], ['Cour de la Tour de l’Horloge', /^SUB_ClockTowerCourtyard/i], ['Rues de Pré-au-Lard', /SUB_HM_Streets/i], ['Terrain de Quidditch', /Quidditch/i]];
 const entrerOuAller = (l) => (l.role === 'interieur' ? entrer(l) : aller(l.x, l.y, l.carte));
@@ -1408,7 +1440,7 @@ const reperes = creerReperes({ scene, camera, lots, niveauVisible, masque: (c) =
 const sc = creerScenes({
   element: (e) => viv.element(e), eclat: (...a) => viv.eclat(...a), get eclats() { return viv.eclats; }, lampes: () => regard2.allumer(),
   monde: scene, actif: (ms) => actif(ms), boiteDe, historique: (a, b) => historique({ photo: [a, b] }),
-  modifs, copie, change, synchroniser, natif, fiche, bouge, instances, poser, placer, reposer, modifier, choisir, choix: () => choix, rafraichir, morceaux: morceauxDe, fenetre, fermer, confirmer, devant, garder: () => aEnregistrer(), projet: () => projet,
+  camera, rayon, ajouter, formes: (l) => Promise.all(l.map((c) => forme(c))), modifs, copie, change, synchroniser, natif, fiche, bouge, instances, poser, placer, reposer, modifier, choisir, choix: () => choix, rafraichir, morceaux: morceauxDe, fenetre, fermer, confirmer, devant, garder: () => aEnregistrer(), projet: () => projet,
   oublierHistorique: () => { passe.length = futur.length = 0; },
   allerA: async (l) => { // va voir une scene quand elle est loin : la charge, puis se place devant
     if (!l.length) return;
@@ -1436,6 +1468,7 @@ const viv = creerVivants({
 const portes = creerPortes({ morceaux: morceauxDe, forme, bouge, placer, synchroniser: (id) => { poser(id); }, reposer, editer, actif: (ms) => actif(ms) });
 const importes = creerImportes({ essayer, fenetre, fermer, confirmer, bIcone, garder, chercher: () => chercher(), montrer: async (c) => { onglet('objets'); montrerSorte('perso'); await new Promise((s) => setTimeout(s, 150)); await choisirModele(c, [...$('objets').children].find((b) => b.dataset.c === c)); } });
 $('importer').onclick = () => importes.ouvrir();
+const voyant = creerVoyant({ nom: () => projet, fenetre, fermer, envoyer: () => envoyer(), reglages: () => ouvrirReglages(), copier: (t) => copierTexte(t) });
 const kits = creerKits({ fiche, copie, boiteDe, morceaux: morceauxDe, fenetre, fermer, confirmer, ajouter, devant, visionneuse, grille: (L, l, f, racine) => grille(L, l, f, undefined, racine) });
 
 // ---------------------------------------------------------------- clavier, souris, boucle
@@ -1482,7 +1515,7 @@ addEventListener('keydown', (e) => {
   if (e.target.matches('input:not([type=checkbox]),select,textarea') || $('d').open || $('fichiers').open) return;
   const k = e.key.toLowerCase();
   if (e.ctrlKey || e.metaKey) {
-    const f = { z: e.shiftKey ? refaire : annuler, y: refaire, d: dupliquer, c: copier, v: coller, x: () => { copier(); supprimer(); }, s: enregistrer, o: () => $('projet').click() }[k];
+    const f = { z: e.shiftKey ? refaire : annuler, y: refaire, d: dupliquer, c: copier, v: coller, x: () => { copier(); supprimer(); }, s: enregistrer, o: () => ouvrirProjets() }[k];
     if (f && !(k === 'c' && String(getSelection()))) { e.preventDefault(); f(); }
     return;
   }
@@ -1538,7 +1571,7 @@ document.querySelectorAll('.onglets button').forEach((b) => { b.onclick = () => 
 document.querySelectorAll('#barre [data-m]').forEach((b) => { b.onclick = () => outil(b.dataset.m); });
 document.querySelectorAll('#axes [data-axes]').forEach((b) => { b.onclick = () => regler(b.dataset.axes); });
 $('pas').append(...PAS.map(([cm, deg], i) => el('option', { value: i, textContent: `${cm < 1 ? `${cm * 100} cm` : `${cm} m`}, ${deg}°` }))); $('pas').value = lire('atelier-pas', '2'); $('pas').onchange = () => { retenir('atelier-pas', $('pas').value); aimanter(true); c3.focus(); };
-garnir(); $('aimant').onclick = () => aimanter(); $('ausol').onclick = poserAuSol; $('hitbox').onclick = montrerHitbox; $('ajouter').onclick = () => ouvrirMenu($('ajouter'), menuAjouter()); $('nouveau').onclick = () => recommencer(); $('enregistrer').onclick = enregistrer; $('ouvrirfichiers').onclick = () => fichiers.ouvrir(); $('annuler').onclick = annuler; $('refaire').onclick = refaire;
+garnir(); $('aimant').onclick = () => aimanter(); $('ausol').onclick = poserAuSol; $('hitbox').onclick = montrerHitbox; $('ajouter').onclick = () => ouvrirMenu($('ajouter'), menuAjouter()); $('annuler').onclick = annuler; $('refaire').onclick = refaire;
 $('qlieu').oninput = listerLieux; $('qlieu').onkeydown = (e) => { const n = $('qlieu').value.match(/-?\d+(\.\d+)?/g)?.map(Number); if (e.key === 'Enter' && n?.length >= 2 && !/[a-z]{3}/i.test($('qlieu').value)) allerPoint(n); }; let pause; $('qobjet').oninput = () => { clearTimeout(pause); pause = setTimeout(chercher, 200); };
 $('carte').onchange = () => { carte = $('carte').value; listerLieux(); preparerPlan(); };
 $('rayon').value = lire('atelier-rayon', '8000'); $('rayon').onchange = () => { retenir('atelier-rayon', $('rayon').value); return surPlace(); };
@@ -1555,12 +1588,13 @@ async function demarrer() {
     if (etat.pret) break;
     await new Promise((r) => setTimeout(r, 700));
   }
-  preparerSol(actif).catch((e) => console.warn('sol', e.message)); const l = await api('lieux'); lieux = l.lieux; cote = l.cote; monde.preparer().catch(() => {}); await importes.lister().catch(() => {});
+  preparerSol(actif).catch((e) => console.warn('sol', e.message)); const [l] = await Promise.all([api('lieux'), apprendreMots()]); lieux = l.lieux; cote = l.cote; monde.preparer().catch(() => {}); await importes.lister().catch(() => {});
   const n = new Map(); for (const x of lieux) n.set(x.carte, (n.get(x.carte) || 0) + x.n);
   for (const [k] of [...n].sort((a, b) => (b[0] === 'Overland') - (a[0] === 'Overland') || a[0].localeCompare(b[0]))) $('carte').append(el('option', { value: k, textContent: k === 'Overland' ? 'Poudlard et ses environs' : propre(k) }));
   if (!n.has(carte)) carte = [...n.keys()][0]; $('carte').value = carte;
   listerLieux(); $('voile').remove(); onglet('lieux'); preparerPlan();
   // Le dernier projet ouvert, sinon le plus recent : rien ne se perd entre deux lancements.
+  voyant.voir();
   const connus = await api('projets'), ancien = lire('atelier-projet', null), rouvrir = connus.find((p) => p.nom === ancien)?.nom ?? (ancien === '' ? null : connus[0]?.nom); if (rouvrir) { await ouvrir(rouvrir); return; }
   // On reprend la ou on s'etait arrete, sinon dans les rues de Pre-au-Lard.
   const [lx, ly, lc] = lire('atelier-lieu', '').split(',');

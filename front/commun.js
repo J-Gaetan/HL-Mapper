@@ -33,6 +33,29 @@ export async function api(chemin, corps, brut) {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).erreur || `Erreur ${r.status}`);
   return brut ? { octets: await r.arrayBuffer(), type: r.headers.get('content-type') } : r.json();
 }
+/** Le dictionnaire de l'editeur : les modeles du jeu portent des noms anglais, on les cherche en francais (voir src/Mots.cs). */
+let dico = { mots: {}, lieux: {} };
+export const apprendreMots = async () => { try { dico = await api('mots'); } catch { /* la recherche marche quand meme, en anglais */ } };
+const sansAccent = (m) => m.trim().toLowerCase().replace(/œ/g, 'oe').normalize('NFD').replace(/\p{M}/gu, '').replace(/’/g, "'");
+const lettre = (c) => c !== undefined && /[a-z0-9]/i.test(c), basse = (c) => c !== undefined && /[a-z]/.test(c), haute = (c) => c !== undefined && /[A-Z]/.test(c);
+/** Un mot anglais au debut d'un morceau du nom : « lit » trouve Bed_Large, pas Embedded. */
+function auDebut(nom, v0) {
+  const bas = nom.toLowerCase(), v = v0.replace('.', ''), court = v0.length < 4 || v !== v0; // un point apres un mot : lui seul, pas ceux qui commencent ainsi
+  for (let i = bas.indexOf(v); i >= 0; i = bas.indexOf(v, i + 1)) {
+    let fin = i + v.length; if (court) while (fin < i + v.length + 2 && /[se]/.test(nom[fin] ?? '')) fin++;
+    if ((!court || !basse(nom[fin])) && (!lettre(nom[i - 1]) || (haute(nom[i]) && (basse(nom[i - 1]) || basse(nom[i + 1]))))) return true;
+  }
+  return false;
+}
+/** Dit si un nom repond a tous les mots d'une recherche. Un mot en cours de frappe (« tonn ») prend ceux de tous les mots qui commencent ainsi. */
+export function chercheur(texte, lieu) {
+  const d = lieu ? dico.lieux : dico.mots, dans = (t, k) => (Object.hasOwn(t, k) ? t[k] : undefined), tests = texte.split(/\s+/).filter(Boolean).map((mot) => {
+    const n = sansAccent(mot), exact = [n, n.replace(/[sx]+$/, ''), n.replace(/aux$/, 'al')].map((f) => (lieu && dans(dico.lieux, f)) || dans(dico.mots, f)).find(Boolean);
+    const vers = exact ?? (n.length < 4 ? [] : Object.keys(d).filter((k) => k.startsWith(n)).flatMap((k) => d[k]));
+    return (chemin) => (!exact && chemin.toLowerCase().includes(mot.toLowerCase())) || vers.some((v) => auDebut(chemin.slice(Math.max(chemin.lastIndexOf('.'), chemin.lastIndexOf('/')) + 1), v));
+  });
+  return (chemin) => tests.every((t) => t(chemin));
+}
 /** Entete JSON precedee de sa taille, puis donnees brutes. */
 export function deballer(octets) {
   const n = new DataView(octets).getInt32(0, true);
